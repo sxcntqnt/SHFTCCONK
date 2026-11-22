@@ -22,7 +22,6 @@
 <script lang="ts">
   import { onMount } from "svelte"
   import { fade, fly } from "svelte/transition"
-  import { page } from "$app/state"
 
   let { data, form } = $props<{
     data: {
@@ -31,11 +30,11 @@
       isPassenger: boolean
       isProWorkflow: boolean
       isRetry?: boolean
+      csrfToken: string
     }
     form?: { message?: string }
   }>()
 
-  const csrfToken = $derived(page.data.csrfToken)
 
   // ── Intent display metadata ───────────────────────────────────────────────
   const INTENT_META: Record<
@@ -257,37 +256,64 @@
   let submitting = $state(false)
   let submitError = $state<string | null>(null)
 
-  async function submitVerification() {
-    submitting = true
-    submitError = null
 
-    const body = new FormData()
-    body.set("csrf-token", csrfToken)
-    body.set("firstName", firstName.trim())
-    body.set("lastName", lastName.trim())
-    body.set("idNumber", idNumber.trim())
-    body.set("idType", idType)
-    body.set("countryCode", countryCode)
-    if (idImageFront) body.set("idImage", idImageFront)
-    if (selfieFile) body.set("selfie", selfieFile)
-    // ASSUMPTION: submitKycSchema doesn't declare a back-of-ID field yet.
-    // Sent only when present so kyc_light (front-only) submissions are
-    // unaffected — confirm the field name server-side before relying on it.
-    if (idImageBack) body.set("idImageBack", idImageBack)
+async function submitVerification() {
+  submitting = true
+  submitError = null
 
-    try {
-      const res = await fetch("?/submitKyc", { method: "POST", body })
-      if (res.ok) {
-        window.location.href = `/onboarding/${data.intent}/pending`
-      } else {
-        submitting = false
-        submitError = "Failed to submit verification. Try again."
-      }
-    } catch {
-      submitting = false
-      submitError = "Verification submission failed. Try again."
-    }
+  const token = data.csrfToken
+
+  if (!token) {
+    submitting = false
+    submitError = "Security token missing. Refresh the page and try again."
+    console.error("[KYC] csrfToken missing from page data")
+    return
   }
+
+  const body = new FormData()
+
+  body.set("firstName", firstName.trim())
+  body.set("lastName", lastName.trim())
+  body.set("idNumber", idNumber.trim())
+  body.set("idType", idType)
+  body.set("countryCode", countryCode)
+
+  if (idImageFront) body.set("idImage", idImageFront)
+  if (selfieFile) body.set("selfie", selfieFile)
+  if (idImageBack) body.set("idImageBack", idImageBack)
+
+  try {
+    const res = await fetch("?/submitKyc", {
+      method: "POST",
+      headers: {
+        "x-csrf-token": token,
+      },
+      body,
+      credentials: "same-origin",
+    })
+
+    if (res.ok) {
+      window.location.href = `/onboarding/${data.intent}/pending`
+      return
+    }
+
+    const responseText = await res.text()
+
+    console.error("[KYC] Submission failed:", {
+      status: res.status,
+      response: responseText,
+    })
+
+    submitting = false
+    submitError = "Failed to submit verification. Try again."
+  } catch (err) {
+    console.error("[KYC] Submission error:", err)
+    submitting = false
+    submitError = "Verification submission failed. Try again."
+  }
+}
+
+
 </script>
 
 <svelte:head>
