@@ -14,7 +14,7 @@ const config = {
 	],
 
 	kit: {
-		adapter: adapter(),
+		adapter: adapter({ precompress: false }),
 
 		// allow up to 150kb of style to be inlined with the HTML
 		inlineStyleThreshold: 150000,

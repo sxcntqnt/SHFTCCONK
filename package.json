@@ -84,6 +84,7 @@
     "eventsource": "^4.1.1",
     "fabric-ca-client": "^2.2.20",
     "firebase": "^12.19.0",
+    "graceful-fs": "^4.2.12",
     "gsap": "^3.15.1",
     "h3-js": "^4.5.0",
     "handlebars": "^4.7.10",

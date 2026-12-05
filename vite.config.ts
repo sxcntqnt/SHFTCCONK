@@ -2,6 +2,9 @@ import { sentrySvelteKit } from "@sentry/sveltekit"
 import { sveltekit } from "@sveltejs/kit/vite"
 import { defineConfig } from "vite"
 import { buildAndCacheSearchIndex } from "./src/lib/build_index"
+import fs from 'fs';
+import gracefulFs from 'graceful-fs';
+gracefulFs.gracefulify(fs);
 // Native .node addons — must never be bundled by esbuild/rollup.
 // Listed exhaustively so both dev (ssr.external) and build
 // (rollupOptions.external) skip them consistently.
