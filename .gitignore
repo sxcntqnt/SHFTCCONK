@@ -16,3 +16,4 @@ src/routes/sentry-example-page/
 .kilo
 Notes/
 tailwindcss-*
+*.swp

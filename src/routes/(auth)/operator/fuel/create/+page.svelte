@@ -1,9 +1,10 @@
 <script lang="ts">
   import { enhance } from "$app/forms"
 
-  let formError = ""
-  let successMessage = ""
-  let submitting = false
+  let formError = $state('');
+  let successMessage = $state('');
+  let submitting = $state(false); 
+
 
   let formValues = $state({
     date: "",

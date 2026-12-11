@@ -9,13 +9,15 @@
   import { fade } from "svelte/transition"
   import { invalidateAll } from "$app/navigation"
 
-  let { data } = $props<{
+  type Props = {
     data: {
-      intent: string
-      kycStatus: string
-      isPassenger: boolean
-    }
-  }>()
+      intent: string;
+      kycStatus: string;
+      isPassenger: boolean;
+    };
+  };
+
+  let { data }: Props = $props();
 
   // Intent-specific pending messaging
   const PENDING_META: Record<
