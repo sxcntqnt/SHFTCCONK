@@ -246,7 +246,11 @@
   />
   <meta
     name="description"
-    content="Live matatu tracking in Nairobi. See real-time positions, accurate ETAs and get 2–3 min arrival alerts. Free for commuters."
+    content="MATATU PULSE
+Intelligent Fleet Management. Powered by Mobility Data.
+A hardware-enabled fleet management and transport intelligence platform helping matatu SACCOs and fleet operators monitor vehicles, understand operations and make data-driven decisions.
+
+Track. Monitor. Understand. Optimise."
   />
   {@html jsonldScript}
 </svelte:head>
@@ -276,7 +280,7 @@
       </span>
     </div>
 
-    <h1>Never Wait Blindly<br />at the Stage <em>Again</em></h1>
+    <h1>Know what could affect your commute <br />before it affects your day<em>it affects your day</em></h1>
 
     <p class="hero-sub">
       See exactly where your matatu is right now. Get precise ETAs and alerts
