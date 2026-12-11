@@ -8,6 +8,14 @@ env:
   PRIVATE_SUPABASE_SERVICE_ROLE: "fake_service_role"
   PRIVATE_STRIPE_API_KEY: "fake_strip_api_key"
 
+# Running on every branch push means a branch with an open PR would otherwise
+# bill two identical runs per push, and a rapid series of pushes would queue
+# runs for commits nobody is waiting on any more. One group per ref, newest
+# wins.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build_and_test:
     name: Code Format Check
@@ -57,7 +65,4 @@ jobs:
         working-directory: frontend
         run: pnpm build
 
-
-      - name: Download go misspell utility
-        run: go install github.com/client9/misspell/cmd/misspell@latest
 
