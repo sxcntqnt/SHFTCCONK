@@ -47,7 +47,7 @@ export default defineConfig({
       "games.sxcntcnqunts.org",
       "sentry.io",
       "eu.posthog.com",
-      "cold-steaks-roll.loca.lt",
+      "nominations-magnificent-producer-minus.trycloudflare.com",
     ],
     fs: {
       allow: [".."],
@@ -55,7 +55,7 @@ export default defineConfig({
   },
   preview: {
     host: true,
-    allowedHosts: ["sxcntcnqunts.org", "cold-steaks-roll.loca.lt"],
+    allowedHosts: ["sxcntcnqunts.org", "nominations-magnificent-producer-minus.trycloudflare.com"],
   },
   optimizeDeps: {
     exclude: [

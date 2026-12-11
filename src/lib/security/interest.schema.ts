@@ -42,6 +42,5 @@ export const interestSchema = z.object({
 
 export type InterestInput = z.infer<typeof interestSchema>;
 export type InterestSuccess = { success: true; name: string };
-export type InterestErrors = { errors: Partial<Record<keyof InterestInput, string[]>> };
 export type InterestMessage = { message: string };
-export type InterestFormState = InterestSuccess | InterestErrors | InterestMessage;
+export type InterestErrors = { errors: Partial<Record<keyof InterestInput, string[]>> };
