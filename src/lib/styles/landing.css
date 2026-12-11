@@ -1,0 +1,86 @@
+/*
+  Landing page theme, scoped to <div class="landing">.
+  Imported from the top of src/app.css, so Tailwind sees the @theme block and generates the
+  utilities, while the colour values only exist inside .landing and never touch the daisyUI theme.
+*/
+
+/* Only the tokens the landing components use. primary/secondary/accent/popover/chart/sidebar are
+   left out on purpose: they overlap daisyUI's own colour names. */
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-border: hsl(var(--border));
+  --color-pulse: hsl(var(--pulse));
+  --color-cobalt: hsl(var(--cobalt));
+
+  --font-display: "Inter Tight", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Values live on .landing, not :root. In particular `--border` is a colour here but a width
+   (1px) in daisyUI, so defining it on :root would break every daisyUI border in the app. */
+.landing {
+  --background: 210 11% 4%;
+  --foreground: 0 0% 98%;
+  --card: 210 10% 6%;
+  --muted-foreground: 214 17% 62%;
+  --accent-foreground: 210 11% 4%;
+  --destructive: 0 72% 51%;
+  --border: 214 15% 16%;
+  --pulse: 67 100% 50%;
+  --cobalt: 227 100% 59%;
+
+  color-scheme: dark;
+}
+
+@layer base {
+  /* Smooth anchor scrolling only while the landing page is mounted. */
+  html:has(.landing) {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  .landing {
+    @apply bg-background text-foreground font-body antialiased;
+  }
+
+  .landing,
+  .landing *,
+  .landing ::before,
+  .landing ::after {
+    border-color: hsl(var(--border));
+  }
+
+  /* Keep anchored sections clear of the sticky header. */
+  .landing section[id],
+  .landing div[id="access"] {
+    scroll-margin-top: 4.5rem;
+  }
+
+  .landing ::selection {
+    background: hsl(var(--pulse) / 0.9);
+    color: hsl(var(--background));
+  }
+}
+
+@utility data-grid {
+  background-image:
+    linear-gradient(to right, hsl(var(--border) / 0.6) 1px, transparent 1px),
+    linear-gradient(to bottom, hsl(var(--border) / 0.6) 1px, transparent 1px);
+  background-size: 72px 72px;
+}
+
+@utility pulse-glow {
+  box-shadow:
+    0 0 0 1px hsl(var(--pulse) / 0.25),
+    0 0 32px hsl(var(--pulse) / 0.18);
+}
+
+@utility cobalt-glow {
+  box-shadow: 0 40px 90px -50px hsl(var(--cobalt) / 0.8);
+}
