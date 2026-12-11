@@ -246,11 +246,7 @@
   />
   <meta
     name="description"
-    content="MATATU PULSE
-Intelligent Fleet Management. Powered by Mobility Data.
-A hardware-enabled fleet management and transport intelligence platform helping matatu SACCOs and fleet operators monitor vehicles, understand operations and make data-driven decisions.
-
-Track. Monitor. Understand. Optimise."
+    content="MATATU PULSE Intelligent Fleet Management. Powered by Mobility Data."
   />
   {@html jsonldScript}
 </svelte:head>
@@ -280,11 +276,11 @@ Track. Monitor. Understand. Optimise."
       </span>
     </div>
 
-    <h1>Know what could affect your commute <br />before it affects your day<em>it affects your day</em></h1>
+    <h1>Know what could affect your commute <br /> your commute<em>it affects your day</em></h1>
 
     <p class="hero-sub">
-      See exactly where your matatu is right now. Get precise ETAs and alerts
-      when it's 2–3 minutes away — for free.
+      A hardware-enabled fleet management and transport intelligence platform helping matatu SACCOs
+      and fleet operators monitor vehicles, understand operations and make data-driven decisions.      
     </p>
 
     <div class="hero-actions">
@@ -302,7 +298,7 @@ Track. Monitor. Understand. Optimise."
         </svg>
       </a>
       <a href="/product/routes" class="btn-hero-secondary">
-        Try Live Route Manager →
+        Track. Monitor. Understand. Optimise. →
       </a>
     </div>
 
