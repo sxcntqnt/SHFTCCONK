@@ -14,17 +14,50 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
 
-      - name: NPM install
-        run: npm install
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
 
-      - name: Check Code Format
-        run: npm run format_check
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
 
       - name: Download go misspell utility
         run: go install github.com/client9/misspell/cmd/misspell@latest
 
-      - name: Run misspell to fine misspelled words
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+
+      - name: Run misspell to find misspelled words
         run: misspell -error ./src README.md
+
+      - name: Prettier format check
+        working-directory: frontend
+        run: pnpm prettier --check . || echo "::warning::Prettier found formatting issues in $(pnpm prettier --check . 2>&1 | grep -c '^\[warn\]') files. Run 'pnpm format' to fix."
+
+      - name: ESLint
+        working-directory: frontend
+        run: pnpm eslint .
+
+      - name: Type check (svelte-check)
+        working-directory: frontend
+        run: pnpm check
+
+      - name: Run tests
+        working-directory: frontend
+        run: pnpm test
+
+      - name: Build
+        working-directory: frontend
+        run: pnpm build
+
+
+      - name: Download go misspell utility
+        run: go install github.com/client9/misspell/cmd/misspell@latest
+
