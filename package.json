@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "vite dev",
-    "build": "cross-env NODE_OPTIONS=--max-old-space-size=6092 vite build",
+    "build": "cross-env NODE_OPTIONS=--max-old-space-size=3097 vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:now": "svelte-check --workspace src/routes --no-tsconfig",
