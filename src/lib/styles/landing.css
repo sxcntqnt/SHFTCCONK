@@ -84,3 +84,26 @@
 @utility cobalt-glow {
   box-shadow: 0 40px 90px -50px hsl(var(--cobalt) / 0.8);
 }
+
+.landing {
+  scrollbar-color: #343943 #0a0b0e;
+  scrollbar-width: thin;
+}
+
+.landing::-webkit-scrollbar {
+  width: 9px;
+}
+
+.landing::-webkit-scrollbar-track {
+  background: #0a0b0e;
+}
+
+.landing::-webkit-scrollbar-thumb {
+  background: #343943;
+  border-radius: 999px;
+  border: 2px solid #0a0b0e;
+}
+
+.landing::-webkit-scrollbar-thumb:hover {
+  background: #4b5563;
+}
