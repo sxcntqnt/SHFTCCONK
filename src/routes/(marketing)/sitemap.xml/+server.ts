@@ -5,6 +5,7 @@ import { categories } from "$lib/content/community-categories";
 import { flatLinks } from "$lib/docs/docs-nav";
 import { helpArticles } from "$lib/content/help/help-articles";
 import { helpCategories } from "$lib/content/help/help-categories";
+import { getPublicPosts } from "$lib/blog/posts";
 
 export const prerender = false;
 
@@ -27,6 +28,9 @@ export const GET: RequestHandler = async () => {
     origin: WebsiteBaseUrl,
 
     paramValues: {
+      // /blog/[slug]: published articles only, never drafts or scheduled
+      "/blog/[slug]": getPublicPosts().map((p) => p.slug),
+
       // /community/[category]
       "/community/[category]": categories.map(
         (c) => c.slug

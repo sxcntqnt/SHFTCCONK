@@ -1,7 +1,11 @@
 <script lang="ts">
   import { page } from "$app/state"
-  import { error } from "@sveltejs/kit"
-  import { sortedBlogPosts, getSeoTitle, type BlogPost } from "./../posts"
+  import {
+    formatPostDate,
+    getRelatedPosts,
+    getSeoTitle,
+    type BlogPost,
+  } from "$lib/blog/posts"
   import { WebsiteName } from "../../../../config"
 
   interface Props {
@@ -9,19 +13,10 @@
   }
   let { children }: Props = $props()
 
-  function getCurrentPost(url: string): BlogPost {
-    let found: BlogPost | null = null
-    for (const post of sortedBlogPosts) {
-      if (url === post.link || url === post.link + "/") {
-        found = post
-        break
-      }
-    }
-    if (!found) error(404, "Blog post not found")
-    return found
-  }
-
-  let currentPost = $derived(getCurrentPost(page.url.pathname))
+  /* The article is resolved by [slug]/+page.ts, which 404s for drafts,
+     scheduled articles and unknown slugs. */
+  let currentPost = $derived(page.data.post as BlogPost)
+  let related = $derived(getRelatedPosts(currentPost))
 
   function buildLdJson(post: BlogPost) {
     return {
@@ -31,8 +26,8 @@
       description: post.description,
       author: { "@type": "Organization", name: post.author ?? WebsiteName },
       publisher: { "@type": "Organization", name: WebsiteName },
-      datePublished: post.parsedDate?.toISOString(),
-      dateModified: post.parsedDate?.toISOString(),
+      datePublished: new Date(post.publishedAt).toISOString(),
+      dateModified: new Date(post.updatedAt ?? post.publishedAt).toISOString(),
     }
   }
 
@@ -106,11 +101,7 @@
         </div>
         <div class="meta-divider"></div>
         <span class="meta-detail">
-          {currentPost.parsedDate?.toLocaleDateString("en-US", {
-            month: "long",
-            day: "numeric",
-            year: "numeric",
-          })}
+          {formatPostDate(currentPost, "long")}
         </span>
         <div class="meta-divider"></div>
         <span class="meta-detail">{readingTime(currentPost.description)}</span>
@@ -194,21 +185,15 @@
         </div>
       </div>
 
-      <!-- Related posts — same category -->
-      {#if sortedBlogPosts.filter((p) => p.category === currentPost.category && p.link !== currentPost.link).length > 0}
+      <!-- Related posts: same audience and same topic only -->
+      {#if related.length > 0}
         <div class="sidebar-card">
-          <p class="sidebar-label">More in {currentPost.category}</p>
-          {#each sortedBlogPosts
-            .filter((p) => p.category === currentPost.category && p.link !== currentPost.link)
-            .slice(0, 4) as related}
-            <a href={related.link} class="related-post">
-              <div class="related-post-title">{related.title}</div>
+          <p class="sidebar-label">Related articles</p>
+          {#each related as post (post.slug)}
+            <a href={post.link} class="related-post">
+              <div class="related-post-title">{post.title}</div>
               <div class="related-post-date">
-                {related.parsedDate?.toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                })}
+                {formatPostDate(post, "short")}
               </div>
             </a>
           {/each}

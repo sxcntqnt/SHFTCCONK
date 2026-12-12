@@ -1,0 +1,39 @@
+name: Blog content
+
+# Validates blog articles on every pull request. Pull requests labelled
+# `content-only` must also change nothing outside src/lib/content/.
+on:
+  pull_request:
+    paths:
+      - "src/lib/content/blog/**"
+      - "src/lib/blog/**"
+      - "scripts/blog/**"
+      - ".github/workflows/blog-content.yml"
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Validate blog content
+        run: pnpm blog:validate
+      - name: Content-only pull requests may only change src/lib/content/
+        if: contains(github.event.pull_request.labels.*.name, 'content-only')
+        run: pnpm blog:check-paths --base "origin/${{ github.base_ref }}"
+      - name: Blog unit and command tests
+        if: "!contains(github.event.pull_request.labels.*.name, 'content-only')"
+        run: pnpm exec vitest run src/lib/blog

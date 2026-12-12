@@ -239,14 +239,14 @@
 </script>
 
 <svelte:head>
-  <title>{WebsiteName} – Never Wait Again</title>
+  <title>{WebsiteName} – MATATU PULSE Intelligent Fleet Management</title>
   <link
     rel="canonical"
     href="https://sxcntcnqunts.org/"
   />
   <meta
     name="description"
-    content="MATATU PULSE Intelligent Fleet Management. Powered by Mobility Data."
+    content="Powered by Mobility Data."
   />
   {@html jsonldScript}
 </svelte:head>
@@ -276,7 +276,11 @@
       </span>
     </div>
 
-    <h1>Know what could affect your commute <br /> your commute<em>it affects your day</em></h1>
+    <h1>Know what could affect your <br /> commute, before<br />
+        <em>
+            it affects your<br/> day
+        </em>
+    </h1>
 
     <p class="hero-sub">
       A hardware-enabled fleet management and transport intelligence platform helping matatu SACCOs
@@ -298,12 +302,12 @@
         </svg>
       </a>
       <a href="/product/routes" class="btn-hero-secondary">
-        Track. Monitor. Understand. Optimise. →
+        Try the Free Route Tracker. →
       </a>
     </div>
 
     <p class="hero-note">
-      Already helping thousands of Nairobi commuters save time every day
+      Track. Monitor. Understand. Optimise.
     </p>
   </div>
 </section>
