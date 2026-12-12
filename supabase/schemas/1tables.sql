@@ -37,7 +37,7 @@ create table profiles (
   date_of_birth date,
   guardian_profile_id uuid references profiles(id) on delete set null,
   kyc_status text
-    check (kyc_status in ('pending','approved','rejected','expired')),
+    check (kyc_status in ('pending','approved','rejected','expired','processing','failed')),
   ballerine_case_id text unique,
   phone text,
   starting_locations text,

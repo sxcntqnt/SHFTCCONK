@@ -534,13 +534,34 @@
 
 <style>
   .page {
-    min-height: 100vh;
-    background: var(--ink);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding: 40px 16px;
-    font-family: var(--font-body);
+  /* Matatu Pulse theme tokens */
+  --ink: #09090f;
+  --ink-2: #11121b;
+  --rim: rgba(255, 255, 255, 0.09);
+
+  --text-1: #f3f4f6;
+  --text-2: #c5c8d0;
+  --text-3: #8b909e;
+
+  --teal: #00b09b;
+
+  --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Syne", sans-serif;
+
+  /* Layout */
+  width: 100%;
+  min-height: auto;
+  box-sizing: border-box;
+
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+
+  /* Parent onboarding layout owns the background */
+  background: transparent;
+  padding: 0;
+
+  font-family: var(--font-body);
   }
   .card {
     width: 100%;
