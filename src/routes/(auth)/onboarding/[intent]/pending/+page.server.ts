@@ -28,6 +28,7 @@ import {
 import { PRIVATE_GATEBILL_API_URL } from "$env/static/private"
 import { withProfileContext } from "$lib/server/pg"
 import { logger } from "$lib/utils/logger"
+import { trackOnboarding } from "$lib/server/onboarding-analytics"
 
 type GatebillStatus =
   | "pending"
@@ -127,6 +128,11 @@ export const load: PageServerLoad = async ({
       | GatebillStatus
       | null
       | undefined
+
+    // True only when this request moved the stored status to "approved".
+    // A later visit that reads "approved" from the DB leaves it false,
+    // so kyc_approved is sent once per approval.
+    let newlyApproved = false
 
     // 4. Poll Gatebil while status is unresolved
     if (
@@ -239,6 +245,8 @@ export const load: PageServerLoad = async ({
           jobId,
           kycStatus: gatebillStatus,
         })
+
+        newlyApproved = gatebillStatus === "approved"
       }
 
       kycStatus = gatebillStatus
@@ -257,6 +265,14 @@ export const load: PageServerLoad = async ({
         jobId,
         intent,
       })
+
+      if (newlyApproved) {
+        trackOnboarding(auth.user.id, "kyc_approved", {
+          intent,
+          profile_id: profileId,
+          job_id: jobId,
+        })
+      }
 
       throw redirect(
         303,
@@ -308,4 +324,3 @@ export const load: PageServerLoad = async ({
     )
   }
 }
-

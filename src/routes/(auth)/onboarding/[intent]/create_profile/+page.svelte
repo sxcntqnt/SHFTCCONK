@@ -3,6 +3,7 @@
   import { applyAction, enhance } from "$app/forms"
   import type { SubmitFunction } from "@sveltejs/kit"
   import type { Organization } from "./+page.server"
+  import VehicleProgress from "$lib/components/fleet/VehicleProgress.svelte"
 
   interface Profile {
     full_name?: string
@@ -97,6 +98,16 @@
     selectedOrgs = next
   }
 
+  let completion = $derived(
+    [
+      fullName.trim(),
+      phone.trim(),
+      companyName.trim(),
+      startingLocations.trim() || destinations.trim(),
+      preferredVehicleType.length,
+      selectedOrgs.size,
+    ].filter(Boolean).length / 6,
+  )
   // ── Step validation ────────────────────────────────────────────────────────
   let step1Errors = $state<string[]>([])
 
@@ -108,10 +119,33 @@
     return errors.length === 0
   }
 
+  // ── Step tracking ──────────────────────────────────────────────────────────
+  const trackedSteps = new Set<number>()
+
+  function trackStep(completed: number) {
+    if (trackedSteps.has(completed)) return
+    trackedSteps.add(completed)
+
+    const body = new FormData()
+    body.set("step", String(completed))
+    body.set("completion", String(completion))
+
+    fetch("?/trackStep", {
+      method: "POST",
+      body,
+      headers: { "x-sveltekit-action": "true" },
+      keepalive: true,
+    }).catch(() => {})
+  }
+
   function goNext() {
     if (step === 1 && !validateStep1()) return
-    if (step < TOTAL_STEPS) step++
+    if (step < TOTAL_STEPS) {
+      trackStep(step)
+      step++
+    }
   }
+
 
   function goBack() {
     if (step > 1) step--
@@ -142,6 +176,7 @@
 </svelte:head>
 
 <div class="page">
+  <VehicleProgress progress={completion} />
   <div class="card">
 
     <!-- Header -->
@@ -554,14 +589,15 @@
   box-sizing: border-box;
 
   display: flex;
-  align-items: flex-start;
-  justify-content: center;
 
   /* Parent onboarding layout owns the background */
   background: transparent;
   padding: 0;
 
   font-family: var(--font-body);
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
   }
   .card {
     width: 100%;
