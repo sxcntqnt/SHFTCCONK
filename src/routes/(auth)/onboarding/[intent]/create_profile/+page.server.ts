@@ -1,21 +1,21 @@
-
-// src/routes/(auth)/onboarding/[intent]/create_profile/+page.server.ts
-//
-// One-time profile completion after KYC approval.
+// Profile completion after successful KYC approval.
 //
 // FLOW:
-//   KYC approved → webhook creates actor → pending page detects →
-//   intentToDashboard() → if profile incomplete → /onboarding/[intent]/create_profile →
-//   save → intentToDashboard(kyc_intent)?rebootstrap=1
+//   KYC approved → webhook creates actor → pending page detects approval →
+//   incomplete profile → /onboarding/[intent]/create_profile →
+//   save profile → track completion → redirect to return destination
+//   or role dashboard with rebootstrap=1.
 //
 // MIGRATION:
-//   locals.safeGetSession() → locals.auth.user (hooks already validated)
-//   local hasFullProfile → _hasFullProfile from profile.service
-//   redirect /app/select_plan → intentToDashboard(kyc_intent)
-//   role URL param → removed (intent lives on profile now)
-//   supabase client → withProfileContext(profileId, ...) via pg.ts;
-//                     loadProfileFormData/saveProfile now take
-//                     profileId directly (see profile.service.ts)
+//   - Use locals.auth.user instead of locals.safeGetSession().
+//     Authentication is already validated by hooks.
+//   - Use _hasFullProfile from profile.service.
+//   - Resolve dashboard destinations through intentToDashboard().
+//   - Read the onboarding intent from the profile, with route intent
+//     as a fallback.
+//   - Use withProfileContext(profileId, ...) for database operations.
+//   - Pass profileId directly to loadProfileFormData() and saveProfile().
+//   - Remove direct Supabase client usage from this page.
 
 import { fail, redirect } from "@sveltejs/kit"
 import type { Actions, PageServerLoad } from "./$types"
@@ -36,8 +36,41 @@ export type { Organization }
 
 const STEP_NAMES = ["basic_info", "preferences", "organisations"] as const
 
-// ── Load ──────────────────────────────────────────────────────────────────────
+// Same-site path with rebootstrap=1 set, or null when the input is not a safe local path.
+function withRebootstrap(raw: string, base: string): string | null {
+  try {
+    const baseUrl = new URL(base)
+    const target = new URL(raw, baseUrl)
 
+    // Reject external origins and non-HTTP(S) URLs.
+    if (
+      target.origin !== baseUrl.origin ||
+      !["http:", "https:"].includes(target.protocol)
+    ) {
+      return null
+    }
+
+    // Reject paths that could become protocol-relative redirects.
+    if (
+      !target.pathname.startsWith("/") ||
+      target.pathname.startsWith("//")
+    ) {
+      return null
+    }
+
+    target.searchParams.set("rebootstrap", "1")
+
+    const path = target.pathname + target.search + target.hash
+
+    return path.startsWith("/") && !path.startsWith("//")
+      ? path
+      : null
+  } catch {
+    // Malformed URLs safely fall through to the dashboard redirect.
+    return null
+  }
+}
+// ── Load ──────────────────────────────────────────────────────────────────────
 export const load: PageServerLoad = async ({ locals, url, params }) => {
   const { auth, userState, profileId } = locals
 
@@ -45,18 +78,34 @@ export const load: PageServerLoad = async ({ locals, url, params }) => {
     throw redirect(303, "/login")
   }
 
-  // Already complete: go to role dashboard
+  // Already complete: go to role dashboard or a safe local return URL
   if (userState && _hasFullProfile(userState.profile)) {
     const next = url.searchParams.get("next")
 
     const intent =
       ((userState.profile as any).kyc_intent as string | null) ?? params.intent
 
+    let nextPath: string | null = null
+
+    if (next) {
+      try {
+        const target = new URL(next, url)
+
+        if (
+          target.origin === url.origin &&
+          target.pathname.startsWith("/") &&
+          !target.pathname.startsWith("//")
+        ) {
+          nextPath = target.pathname + target.search + target.hash
+        }
+      } catch {
+        // Ignore malformed return URLs and use the role dashboard.
+      }
+    }
+
     throw redirect(
       303,
-      next
-        ? decodeURIComponent(next)
-        : intentToDashboard(intent ?? "passenger"),
+      nextPath ?? intentToDashboard(intent ?? "passenger"),
     )
   }
 
@@ -166,8 +215,10 @@ export const actions: Actions = {
 
     // ── Post-save redirect ───────────────────────────────────────────────────
 
-    if (returnTo) {
-      throw redirect(303, `${decodeURIComponent(returnTo)}?rebootstrap=1`)
+    const returnPath = returnTo ? withRebootstrap(returnTo, request.url) : null
+
+    if (returnPath) {
+      throw redirect(303, returnPath)
     }
 
     // Re-read intent: userState was resolved before this save.
