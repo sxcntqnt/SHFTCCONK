@@ -44,6 +44,24 @@ export const audienceLabels: Record<BlogAudience, string> = {
   organizations: "Organizations",
 }
 
+/** One accent per audience. Tints cards and the cycling headline word. */
+export const audienceTints: Record<BlogAudience, string> = {
+  passengers: "#f26522",
+  crew: "#f2b522",
+  operators: "#22b8f2",
+  organizations: "#9b6bff",
+}
+
+/** One line shown on the audience cards. */
+export const audienceBlurbs: Record<BlogAudience, string> = {
+  passengers:
+    "Guides, live-data stories and city insights for people who ride.",
+  crew: "For the drivers and conductors working the road.",
+  operators: "Fleet, compliance and revenue for SACCOs and managers.",
+  organizations:
+    "Data, planning and APIs for cities, enterprises and developers.",
+}
+
 export const topicLabels: Record<BlogTopic, string> = {
   "fleet-intelligence": "Fleet intelligence",
   "transit-operations": "Transit operations",

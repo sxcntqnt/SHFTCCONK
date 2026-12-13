@@ -1,11 +1,15 @@
 <script lang="ts">
   import { page } from "$app/state"
+  import BlogAudienceCard from "$lib/components/blog/BlogAudienceCard.svelte"
+  import BlogPostCard from "$lib/components/blog/BlogPostCard.svelte"
   import {
     formatPostDate,
+    getArchive,
     getRelatedPosts,
     getSeoTitle,
     type BlogPost,
   } from "$lib/blog/posts"
+  import { audienceLabels, audienceMarket } from "$lib/blog/schema"
   import { WebsiteName } from "../../../../config"
 
   interface Props {
@@ -17,6 +21,12 @@
      scheduled articles and unknown slugs. */
   let currentPost = $derived(page.data.post as BlogPost)
   let related = $derived(getRelatedPosts(currentPost))
+  let audienceHref = $derived(
+    `/blog/${audienceMarket[currentPost.audience]}/${currentPost.audience}`,
+  )
+  let audienceCount = $derived(
+    getArchive({ audience: currentPost.audience }).length,
+  )
 
   function buildLdJson(post: BlogPost) {
     return {
@@ -77,7 +87,7 @@
         <span class="breadcrumb-sep">›</span>
         <a href="/blog">Blog</a>
         <span class="breadcrumb-sep">›</span>
-        <span>{currentPost.category ?? "Article"}</span>
+        <a href={audienceHref}>{audienceLabels[currentPost.audience]}</a>
       </nav>
 
       <!-- Category -->
@@ -184,23 +194,25 @@
           </button>
         </div>
       </div>
-
-      <!-- Related posts: same audience and same topic only -->
-      {#if related.length > 0}
-        <div class="sidebar-card">
-          <p class="sidebar-label">Related articles</p>
-          {#each related as post (post.slug)}
-            <a href={post.link} class="related-post">
-              <div class="related-post-title">{post.title}</div>
-              <div class="related-post-date">
-                {formatPostDate(post, "short")}
-              </div>
-            </a>
-          {/each}
-        </div>
-      {/if}
     </aside>
   </div>
+
+  <!-- ═══ KEEP READING: where to go next, as cards ═══ -->
+  <section class="keep-reading" aria-labelledby="keep-reading-heading">
+    <p class="kr-eyebrow">/ keep reading</p>
+    <h2 id="keep-reading-heading" class="kr-title">Where to next?</h2>
+    <div class="kr-grid sibling-dim">
+      <BlogAudienceCard
+        audience={currentPost.audience}
+        href={audienceHref}
+        count={audienceCount}
+        compact
+      />
+      {#each related.slice(0, 2) as post (post.slug)}
+        <BlogPostCard {post} compact />
+      {/each}
+    </div>
+  </section>
 </div>
 
 <style>
@@ -341,6 +353,32 @@
     grid-template-columns: 1fr 220px;
     gap: 72px;
     align-items: start;
+  }
+
+  /* Keep reading */
+  .keep-reading {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 0 2rem 6rem;
+  }
+  .kr-eyebrow {
+    font-size: 0.78rem;
+    letter-spacing: 0.08em;
+    color: var(--text-3);
+    margin: 0 0 1.1rem;
+  }
+  .kr-title {
+    font-family: var(--font-display);
+    font-size: clamp(1.6rem, 3vw, 2.2rem);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    margin: 0 0 1.75rem;
+  }
+  .kr-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+    gap: 1.25rem;
   }
 
   /* Prose */
@@ -548,33 +586,6 @@
   }
 
   /* Related posts */
-  .related-post {
-    display: block;
-    padding: 12px 0;
-    text-decoration: none;
-    border-bottom: 1px solid var(--rim);
-    transition: color 0.2s;
-  }
-  .related-post:last-child {
-    border-bottom: none;
-    padding-bottom: 0;
-  }
-  .related-post-title {
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--text-2);
-    line-height: 1.4;
-    margin-bottom: 4px;
-    transition: color 0.2s;
-  }
-  .related-post:hover .related-post-title {
-    color: var(--orange);
-  }
-  .related-post-date {
-    font-size: 0.72rem;
-    color: var(--text-3);
-  }
-
   /* ── RESPONSIVE ── */
   @media (max-width: 900px) {
     .post-layout {
