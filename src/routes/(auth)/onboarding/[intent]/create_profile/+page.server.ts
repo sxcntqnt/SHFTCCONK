@@ -178,7 +178,10 @@ export const actions: Actions = {
     const input = parsed.data
 
     // Persist profile before recording successful completion.
-    const result = await saveProfile(profileId, input)
+    const result = await saveProfile(profileId, input, {
+        completeOnboarding: true,
+    })
+
 
     if (result && "fields" in result) {
       return fail(400, {
@@ -271,7 +274,7 @@ export const actions: Actions = {
       completion,
     })
 
-    return { tracked: true }
+    return { observed: true }
   },
 }
 

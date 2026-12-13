@@ -142,6 +142,8 @@
     --accent: var(--vehicle-accent, #ffa800);
     width: 100%;
     max-width: 340px;
+    margin-inline: auto;
+
   }
   svg {
     display: block;

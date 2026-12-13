@@ -1,21 +1,19 @@
-// src/routes/(auth)/onboarding/[intent]/pending/+page.server.ts
-//
-// gatebill is poll-only — there's no webhook pushing status changes into
-// the DB anymore, so this load function is now the thing that does the
-// polling: it asks gatebill for the job's current status, mirrors it onto
-// profiles.kyc_status so the rest of the app still reads from one place,
-// and redirects once the job is terminal.
-//
-// This still only runs once per request/navigation. Have +page.svelte
-// re-invalidate this load on an interval (e.g. `setInterval(() =>
-// invalidate('app:kyc-status'), 3000) paired with depends('app:kyc-status')`
-// here) while status is pending/processing, so the page actually advances
-// without the user manually refreshing.
-//
-// DB ACCESS: via pg.ts's withProfileContext (no Supabase client) — see
-// +page.server.ts one level up for the full rationale.
 
 // src/routes/(auth)/onboarding/[intent]/pending/+page.server.ts
+//
+// Gatebil is poll-only. This load function polls Gatebil, synchronizes
+// the verification status with PostgreSQL, provisions the passenger
+// actor after approval, and redirects to profile completion.
+//
+// FLOW:
+//   Gatebil pending/processing
+//       → poll Gatebil
+//       → synchronize profiles.kyc_status
+//       → approved
+//       → provision PASSENGER actor (idempotently)
+//       → redirect to create_profile
+//
+// DB ACCESS: via pg.ts withProfileContext (no Supabase client).
 
 import type { PageServerLoad } from "./$types"
 import {
@@ -129,9 +127,7 @@ export const load: PageServerLoad = async ({
       | null
       | undefined
 
-    // True only when this request moved the stored status to "approved".
-    // A later visit that reads "approved" from the DB leaves it false,
-    // so kyc_approved is sent once per approval.
+    // True only when this request changes the stored status to approved.
     let newlyApproved = false
 
     // 4. Poll Gatebil while status is unresolved
@@ -151,9 +147,7 @@ export const load: PageServerLoad = async ({
         throw new Error("Gatebil API URL is not configured.")
       }
 
-      // IMPORTANT: jobId is the raw UUID.
-      // gatebill_job_id is the PostgreSQL column name,
-      // not a prefix that should be added to the UUID.
+      // jobId is the raw UUID. Do not prefix it with the column name.
       const statusUrl =
         `${baseUrl}/api/v1/kyc/status/${encodeURIComponent(jobId)}`
 
@@ -258,14 +252,64 @@ export const load: PageServerLoad = async ({
       })
     }
 
-    // 6. Approved: proceed to profile completion
+    // 6. Approved: provision passenger actor and proceed to profile completion
     if (kycStatus === "approved") {
-      logger.info("[KYC pending] KYC approved, redirecting", {
+      logger.info("[KYC pending] KYC approved, provisioning actor", {
         profileId,
         jobId,
         intent,
       })
 
+      await withProfileContext(profileId, async (tx) => {
+        // Lock the profile so concurrent requests cannot provision
+        // duplicate passenger actors through this code path.
+        const [approvedProfile] = await tx`
+          SELECT id, kyc_intent, kyc_status
+          FROM profiles
+          WHERE id = ${profileId}
+          FOR UPDATE
+        `
+
+        if (
+          !approvedProfile ||
+          approvedProfile.kyc_status !== "approved"
+        ) {
+          throw new Error("Profile is not KYC-approved.")
+        }
+
+        // Explicitly support passenger provisioning only for now.
+        if (approvedProfile.kyc_intent !== "passenger") {
+          throw new Error(
+            `Unsupported actor provisioning intent: ${approvedProfile.kyc_intent}`,
+          )
+        }
+
+        const [existingActor] = await tx`
+          SELECT id
+          FROM actors
+          WHERE profile_id = ${profileId}
+            AND type = 'PASSENGER'
+          LIMIT 1
+        `
+
+        if (!existingActor) {
+          await tx`
+            INSERT INTO actors (profile_id, type, status)
+            VALUES (${profileId}, 'PASSENGER', 'active')
+          `
+
+          logger.info("[KYC pending] Passenger actor created", {
+            profileId,
+          })
+        } else {
+          logger.info("[KYC pending] Passenger actor already exists", {
+            profileId,
+            actorId: existingActor.id,
+          })
+        }
+      })
+
+      // Track approval only when this request first synchronized it.
       if (newlyApproved) {
         trackOnboarding(auth.user.id, "kyc_approved", {
           intent,
@@ -273,6 +317,11 @@ export const load: PageServerLoad = async ({
           job_id: jobId,
         })
       }
+
+      logger.info("[KYC pending] Redirecting to profile completion", {
+        profileId,
+        intent,
+      })
 
       throw redirect(
         303,
@@ -324,3 +373,4 @@ export const load: PageServerLoad = async ({
     )
   }
 }
+

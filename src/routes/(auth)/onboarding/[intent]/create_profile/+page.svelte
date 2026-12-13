@@ -1,4 +1,5 @@
 <!-- src/routes/(auth)/onboarding/[intent]/create_profile/+page.svelte -->
+
 <script lang="ts">
   import { applyAction, enhance } from "$app/forms"
   import type { SubmitFunction } from "@sveltejs/kit"
@@ -24,7 +25,7 @@
   }
 
   interface FormResult {
-    errorFields?: string[]
+    errorFields?: Record<string, string[]>
     errorMessage?: string
     fullName?: string
     companyName?: string
@@ -41,7 +42,6 @@
       linkedOrgIds: string[]
       returnTo: string | null
       csrfToken: string
-
     }
     form: FormResult
   }
@@ -49,12 +49,13 @@
   let { data, form }: Props = $props()
   let { user, profile, organizations, linkedOrgIds } = data
 
-  // ── Step state ─────────────────────────────────────────────────────────────
+  // ── Step state ──────────────────────────────────────────────────────
   let step = $state(1)
   const TOTAL_STEPS = 3
 
-  // ── Form state ─────────────────────────────────────────────────────────────
+  // ── Form state ──────────────────────────────────────────────────────
   let loading = $state(false)
+
   let fullName = $state(form?.fullName ?? profile?.full_name ?? "")
   let phone = $state(form?.phone ?? profile?.phone ?? "")
   let companyName = $state(form?.companyName ?? profile?.company_name ?? "")
@@ -64,7 +65,9 @@
   let destinations = $state(profile?.destinations ?? "")
   let highwayCorridors = $state<string[]>(profile?.highway_corridors ?? [])
   let routesToTrack = $state<string[]>(profile?.routes_to_track ?? [])
-  let preferredVehicleType = $state<string[]>(profile?.preferred_vehicle_type ?? [])
+  let preferredVehicleType = $state<string[]>(
+    profile?.preferred_vehicle_type ?? [],
+  )
   let socialMediaLinks = $state(profile?.social_media_links ?? "")
   let emergencyContacts = $state(profile?.emergency_contacts ?? "")
   let languagesSpoken = $state<string[]>(profile?.languages_spoken ?? [])
@@ -72,7 +75,7 @@
   let workingHoursEnd = $state(profile?.working_hours_end ?? "")
   let timeZone = $state(profile?.time_zone ?? "Africa/Nairobi")
 
-  // ── Org selector ───────────────────────────────────────────────────────────
+  // ── Organisation selector ───────────────────────────────────────────
   let selectedOrgs = $state<Set<string>>(new Set(linkedOrgIds))
   let orgSearch = $state("")
 
@@ -86,20 +89,29 @@
 
   let groupedOrgs = $derived(() => {
     const map = new Map<string, Organization[]>()
+
     for (const org of filteredOrgs) {
       const key = org.county ?? "Other"
-      if (!map.has(key)) map.set(key, [])
+
+      if (!map.has(key)) {
+        map.set(key, [])
+      }
+
       map.get(key)!.push(org)
     }
+
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
   })
 
   function toggleOrg(id: string) {
     const next = new Set(selectedOrgs)
+
     next.has(id) ? next.delete(id) : next.add(id)
+
     selectedOrgs = next
   }
 
+  // ── Completion progress ─────────────────────────────────────────────
   let completion = $derived(
     [
       fullName.trim(),
@@ -110,22 +122,27 @@
       selectedOrgs.size,
     ].filter(Boolean).length / 6,
   )
-  // ── Step validation ────────────────────────────────────────────────────────
+
+  // ── Step validation ─────────────────────────────────────────────────
   let step1Errors = $state<string[]>([])
 
   function validateStep1(): boolean {
     const errors: string[] = []
+
     if (!fullName.trim()) errors.push("fullName")
     if (!phone.trim()) errors.push("phone")
+
     step1Errors = errors
+
     return errors.length === 0
   }
 
-  // ── Step tracking ──────────────────────────────────────────────────────────
+  // ── Step tracking ───────────────────────────────────────────────────
   const trackedSteps = new Set<number>()
 
   function trackStep(completed: number) {
     if (trackedSteps.has(completed)) return
+
     trackedSteps.add(completed)
 
     const body = new FormData()
@@ -135,29 +152,38 @@
     fetch("?/trackStep", {
       method: "POST",
       body,
-      headers: { "x-sveltekit-action": "true","x-csrf-token": data.csrfToken,},
+      headers: {
+        "x-sveltekit-action": "true",
+        "x-csrf-token": data.csrfToken,
+      },
       keepalive: true,
     }).catch(() => {})
   }
 
+  // ── Step navigation ─────────────────────────────────────────────────
   function goNext() {
     if (step === 1 && !validateStep1()) return
+
     if (step < TOTAL_STEPS) {
       trackStep(step)
       step++
     }
   }
 
-
   function goBack() {
-    if (step > 1) step--
+    if (step > 1) {
+      step--
+    }
   }
 
+  // ── Field errors ────────────────────────────────────────────────────
   const fieldError = (name: string) =>
-    step1Errors.includes(name) || (form?.errorFields ?? []).includes(name)
+    step1Errors.includes(name) || Boolean(form?.errorFields?.[name]?.length)
 
+  // ── Form submission ─────────────────────────────────────────────────
   const handleSubmit: SubmitFunction = () => {
     loading = true
+
     return async ({ update, result }) => {
       await update({ reset: false })
       await applyAction(result)
@@ -165,7 +191,7 @@
     }
   }
 
-  // ── Step meta ──────────────────────────────────────────────────────────────
+  // ── Step metadata ───────────────────────────────────────────────────
   const steps = [
     { label: "Basic Info" },
     { label: "Preferences" },
@@ -178,19 +204,16 @@
 </svelte:head>
 
 <div class="page">
-  <VehicleProgress progress={completion} />
   <div class="card">
-
     <!-- Header -->
     <div class="card-header">
-      <div class="logo-mark">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5">
-          <rect x="1" y="3" width="15" height="13" />
-          <path d="M16 8h4l3 3v5h-7z" />
-        </svg>
-      </div>
+      <VehicleProgress progress={completion} />
+
       <h1 class="title">Create your profile</h1>
-      <p class="subtitle">Just a few details to get you started on Matatu Pulse.</p>
+
+      <p class="subtitle">
+        Just a few details to get you started on Matatu Pulse.
+      </p>
     </div>
 
     <!-- Step indicator -->
@@ -199,35 +222,49 @@
         {@const idx = i + 1}
         {@const done = step > idx}
         {@const active = step === idx}
+
         <div class="step-item">
           <div class="step-circle {done ? 'done' : active ? 'active' : ''}">
             {#if done}
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5">
+              <svg
+                width="10"
+                height="10"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="3.5"
+              >
                 <polyline points="20 6 9 17 4 12" />
               </svg>
             {:else}
               {idx}
             {/if}
           </div>
-          <span class="step-label {active ? 'active' : done ? 'done' : ''}">{s.label}</span>
+
+          <span class="step-label {active ? 'active' : done ? 'done' : ''}">
+            {s.label}
+          </span>
         </div>
+
         {#if i < steps.length - 1}
           <div class="step-connector {step > idx ? 'filled' : ''}"></div>
         {/if}
       {/each}
     </div>
 
+    <!-- Profile form -->
     <form method="POST" action="?/updateProfile" use:enhance={handleSubmit}>
-      <input type="hidden" name="csrf-token"  value={data.csrfToken}  />
+      <input type="hidden" name="csrf-token" value={data.csrfToken} />
+
       <input type="hidden" name="returnTo" value={data.returnTo ?? ""} />
+
       {#each [...selectedOrgs] as orgId}
         <input type="hidden" name="org_ids" value={orgId} />
       {/each}
 
       <div class="form-body">
-
-        <!-- ── Step 1: Basic Info ─────────────────────────────────────────── -->
-        {#if step === 1}
+        <!-- ── Step 1: Basic Information ─────────────────────────────── -->
+        <div hidden={step !== 1}>
           <div class="step-heading">
             <span class="step-badge">Step 1</span>
             <h2 class="step-title">Basic information</h2>
@@ -235,7 +272,8 @@
           </div>
 
           <div class="field">
-            <label class="field-label" for="fullName">Full Name</label>
+            <label class="field-label" for="fullName"> Full Name </label>
+
             <input
               id="fullName"
               name="fullName"
@@ -245,15 +283,18 @@
               bind:value={fullName}
               maxlength="50"
             />
+
             {#if fieldError("fullName")}
               <span class="field-err">Full name is required</span>
             {/if}
           </div>
 
           <div class="field">
-            <label class="field-label" for="phone">Phone Number</label>
+            <label class="field-label" for="phone"> Phone Number </label>
+
             <div class="phone-wrap {fieldError('phone') ? 'err' : ''}">
               <span class="phone-prefix">+254</span>
+
               <input
                 id="phone"
                 name="phone"
@@ -264,15 +305,18 @@
                 maxlength="15"
               />
             </div>
+
             {#if fieldError("phone")}
-              <span class="field-err">A valid phone number is required</span>
+              <span class="field-err"> A valid phone number is required </span>
             {/if}
           </div>
 
           <div class="field">
             <label class="field-label" for="companyName">
-              Company Name <span class="optional">optional</span>
+              Company Name
+              <span class="optional">optional</span>
             </label>
+
             <input
               id="companyName"
               name="companyName"
@@ -286,8 +330,10 @@
 
           <div class="field">
             <label class="field-label" for="website">
-              Website <span class="optional">optional</span>
+              Website
+              <span class="optional">optional</span>
             </label>
+
             <input
               id="website"
               name="website"
@@ -298,20 +344,24 @@
               maxlength="100"
             />
           </div>
-        {/if}
+        </div>
 
-        <!-- ── Step 2: Preferences ───────────────────────────────────────── -->
-        {#if step === 2}
+        <!-- ── Step 2: Preferences ───────────────────────────────────── -->
+        <div hidden={step !== 2}>
           <div class="step-heading">
             <span class="step-badge">Step 2</span>
-            <h2 class="step-title">Routes & preferences</h2>
-            <p class="step-desc">Help us personalise your experience. All fields are optional.</p>
+            <h2 class="step-title">Routes &amp; preferences</h2>
+            <p class="step-desc">
+              Help us personalise your experience. All fields are optional.
+            </p>
           </div>
 
           <div class="field">
             <label class="field-label" for="startingLocations">
-              Starting Locations <span class="optional">optional</span>
+              Starting Locations
+              <span class="optional">optional</span>
             </label>
+
             <input
               id="startingLocations"
               name="startingLocations"
@@ -325,8 +375,10 @@
 
           <div class="field">
             <label class="field-label" for="destinations">
-              Common Destinations <span class="optional">optional</span>
+              Common Destinations
+              <span class="optional">optional</span>
             </label>
+
             <input
               id="destinations"
               name="destinations"
@@ -340,8 +392,10 @@
 
           <div class="field">
             <label class="field-label" for="preferredVehicleType">
-              Preferred Vehicle Type <span class="optional">optional</span>
+              Preferred Vehicle Type
+              <span class="optional">optional</span>
             </label>
+
             <select
               id="preferredVehicleType"
               name="preferredVehicleType"
@@ -359,8 +413,10 @@
 
           <div class="field">
             <label class="field-label" for="languagesSpoken">
-              Languages Spoken <span class="optional">optional</span>
+              Languages Spoken
+              <span class="optional">optional</span>
             </label>
+
             <select
               id="languagesSpoken"
               name="languagesSpoken"
@@ -379,8 +435,10 @@
 
           <div class="field">
             <label class="field-label" for="socialMediaLinks">
-              Social Media <span class="optional">optional</span>
+              Social Media
+              <span class="optional">optional</span>
             </label>
+
             <input
               id="socialMediaLinks"
               name="socialMediaLinks"
@@ -394,8 +452,10 @@
 
           <div class="field">
             <label class="field-label" for="emergencyContacts">
-              Emergency Contacts <span class="optional">optional</span>
+              Emergency Contacts
+              <span class="optional">optional</span>
             </label>
+
             <input
               id="emergencyContacts"
               name="emergencyContacts"
@@ -409,8 +469,10 @@
 
           <div class="field">
             <label class="field-label" for="preferredWorkingHours">
-              Preferred Working Hours <span class="optional">optional</span>
+              Preferred Working Hours
+              <span class="optional">optional</span>
             </label>
+
             <div class="time-range">
               <input
                 type="time"
@@ -419,7 +481,9 @@
                 class="field-input time-input"
                 bind:value={workingHoursStart}
               />
+
               <span class="time-separator">to</span>
+
               <input
                 type="time"
                 id="workingHoursEnd"
@@ -432,52 +496,86 @@
 
           <div class="field">
             <label class="field-label" for="timeZone">
-              Time Zone <span class="optional">optional</span>
+              Time Zone
+              <span class="optional">optional</span>
             </label>
+
             <select
               id="timeZone"
               name="timeZone"
               class="field-input"
               bind:value={timeZone}
             >
-              <option value="Africa/Nairobi">East Africa Time (EAT) — Nairobi</option>
-              <option value="Africa/Mombasa">East Africa Time (EAT) — Mombasa</option>
+              <option value="Africa/Nairobi">
+                East Africa Time (EAT) — Nairobi
+              </option>
+              <option value="Africa/Mombasa">
+                East Africa Time (EAT) — Mombasa
+              </option>
             </select>
           </div>
-        {/if}
+        </div>
 
-        <!-- ── Step 3: Organisations ─────────────────────────────────────── -->
-        {#if step === 3}
+        <!-- ── Step 3: Organisations ──────────────────────────────────── -->
+        <div hidden={step !== 3}>
           <div class="step-heading">
             <span class="step-badge">Step 3</span>
             <h2 class="step-title">Organisations</h2>
-            <p class="step-desc">Link yourself to one or more transport organisations.</p>
+            <p class="step-desc">
+              Link yourself to one or more transport organisations.
+            </p>
           </div>
 
           {#if organizations.length === 0}
             <div class="org-empty">No organisations found.</div>
           {:else}
             <div class="org-search-wrap">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
                 <circle cx="11" cy="11" r="8" />
                 <line x1="21" y1="21" x2="16.65" y2="16.65" />
               </svg>
+
               <input
                 type="text"
                 placeholder="Search by name or county…"
                 class="org-search"
                 bind:value={orgSearch}
               />
+
               {#if orgSearch}
-                <button type="button" class="org-clear" onclick={() => (orgSearch = "")} aria-label="Clear search">✕</button>
+                <button
+                  type="button"
+                  class="org-clear"
+                  onclick={() => (orgSearch = "")}
+                  aria-label="Clear search"
+                >
+                  ✕
+                </button>
               {/if}
             </div>
 
             {#if selectedOrgs.size > 0}
               <div class="selected-pill">
                 <span class="selected-dot"></span>
-                {selectedOrgs.size} organisation{selectedOrgs.size !== 1 ? "s" : ""} selected
-                <button type="button" class="clear-all" onclick={() => (selectedOrgs = new Set())}>Clear all</button>
+
+                {selectedOrgs.size}
+                organisation{selectedOrgs.size !== 1 ? "s" : ""}
+                selected
+
+                <button
+                  type="button"
+                  class="clear-all"
+                  onclick={() => (selectedOrgs = new Set())}
+                >
+                  Clear all
+                </button>
               </div>
             {/if}
 
@@ -485,8 +583,10 @@
               {#each groupedOrgs() as [county, orgs]}
                 <div class="org-group">
                   <div class="org-group-label">{county}</div>
+
                   {#each orgs as org}
                     {@const checked = selectedOrgs.has(org.id)}
+
                     <button
                       type="button"
                       class="org-row {checked ? 'selected' : ''}"
@@ -494,45 +594,77 @@
                     >
                       <div class="org-check {checked ? 'checked' : ''}">
                         {#if checked}
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                          <svg
+                            width="10"
+                            height="10"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="3"
+                          >
                             <polyline points="20 6 9 17 4 12" />
                           </svg>
                         {/if}
                       </div>
+
                       <div class="org-info">
                         <div class="org-name">{org.name}</div>
-                        {#if org.type}<div class="org-type">{org.type}</div>{/if}
+
+                        {#if org.type}
+                          <div class="org-type">{org.type}</div>
+                        {/if}
                       </div>
                     </button>
                   {/each}
                 </div>
               {/each}
+
               {#if filteredOrgs.length === 0}
-                <div class="org-empty">No results for "{orgSearch}"</div>
+                <div class="org-empty">
+                  No results for "{orgSearch}"
+                </div>
               {/if}
             </div>
           {/if}
-        {/if}
+        </div>
 
-        <!-- ── Error banner ───────────────────────────────────────────────── -->
+        <!-- ── Error banner ──────────────────────────────────────────── -->
         {#if form?.errorMessage}
           <div class="error-banner">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path
+                d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
+              />
               <line x1="12" y1="9" x2="12" y2="13" />
               <line x1="12" y1="17" x2="12.01" y2="17" />
             </svg>
+
             {form.errorMessage}
           </div>
         {/if}
 
-        <!-- ── Navigation ─────────────────────────────────────────────────── -->
+        <!-- ── Navigation ────────────────────────────────────────────── -->
         <div class="nav-row">
           {#if step > 1}
             <button type="button" class="back-btn" onclick={goBack}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.5"
+              >
                 <polyline points="15 18 9 12 15 6" />
               </svg>
+
               Back
             </button>
           {:else}
@@ -542,27 +674,44 @@
           {#if step < TOTAL_STEPS}
             <button type="button" class="next-btn" onclick={goNext}>
               Next
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.5"
+              >
                 <polyline points="9 18 15 12 9 6" />
               </svg>
             </button>
           {:else}
             <button type="submit" class="submit-btn" disabled={loading}>
               {#if loading}
-                <span class="spinner" aria-hidden="true"></span>Saving…
+                <span class="spinner" aria-hidden="true"></span>
+                Saving…
               {:else}
                 Finish
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.5"
+                >
                   <polyline points="9 18 15 12 9 6" />
                 </svg>
               {/if}
             </button>
           {/if}
         </div>
-
       </div>
     </form>
 
+    <!-- Footer -->
     <div class="card-footer">
       Signed in as <strong>{user?.email}</strong> ·
       <a href="/app/sign_out">Sign out</a>
@@ -572,35 +721,35 @@
 
 <style>
   .page {
-  /* Matatu Pulse theme tokens */
-  --ink: #09090f;
-  --ink-2: #11121b;
-  --rim: rgba(255, 255, 255, 0.09);
+    /* Matatu Pulse theme tokens */
+    --ink: #09090f;
+    --ink-2: #11121b;
+    --rim: rgba(255, 255, 255, 0.09);
 
-  --text-1: #f3f4f6;
-  --text-2: #c5c8d0;
-  --text-3: #8b909e;
+    --text-1: #f3f4f6;
+    --text-2: #c5c8d0;
+    --text-3: #8b909e;
 
-  --teal: #00b09b;
+    --teal: #00b09b;
 
-  --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Syne", sans-serif;
+    --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
+    --font-display: "Syne", sans-serif;
 
-  /* Layout */
-  width: 100%;
-  min-height: auto;
-  box-sizing: border-box;
+    /* Layout */
+    width: 100%;
+    min-height: auto;
+    box-sizing: border-box;
 
-  display: flex;
+    display: flex;
 
-  /* Parent onboarding layout owns the background */
-  background: transparent;
-  padding: 0;
+    /* Parent onboarding layout owns the background */
+    background: transparent;
+    padding: 0;
 
-  font-family: var(--font-body);
-  flex-direction: column;
-  align-items: center;
-  gap: 20px;
+    font-family: var(--font-body);
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
   }
   .card {
     width: 100%;
@@ -615,7 +764,11 @@
     padding: 32px 32px 24px;
     border-bottom: 1px solid var(--rim);
     text-align: center;
-    background: linear-gradient(160deg, rgba(0, 176, 155, 0.07), transparent 60%);
+    background: linear-gradient(
+      160deg,
+      rgba(0, 176, 155, 0.07),
+      transparent 60%
+    );
     position: relative;
   }
   .card-header::before {
@@ -625,7 +778,12 @@
     left: 24px;
     right: 24px;
     height: 1px;
-    background: linear-gradient(90deg, transparent, rgba(0, 176, 155, 0.35), transparent);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(0, 176, 155, 0.35),
+      transparent
+    );
   }
   .logo-mark {
     width: 42px;
@@ -797,7 +955,9 @@
     font-family: var(--font-body);
     font-size: 0.88rem;
     color: var(--text-1);
-    transition: border-color 0.15s, background 0.15s;
+    transition:
+      border-color 0.15s,
+      background 0.15s;
     box-sizing: border-box;
   }
   .field-input::placeholder {
@@ -824,7 +984,9 @@
     border-radius: 10px;
     overflow: hidden;
     background: rgba(255, 255, 255, 0.04);
-    transition: border-color 0.15s, box-shadow 0.15s;
+    transition:
+      border-color 0.15s,
+      box-shadow 0.15s;
   }
   .phone-wrap:focus-within {
     border-color: rgba(0, 176, 155, 0.45);
@@ -885,7 +1047,10 @@
     border-radius: 10px;
     margin-bottom: 8px;
   }
-  .org-search-wrap svg { opacity: 0.4; flex-shrink: 0; }
+  .org-search-wrap svg {
+    opacity: 0.4;
+    flex-shrink: 0;
+  }
   .org-search {
     flex: 1;
     background: none;
@@ -895,7 +1060,10 @@
     font-size: 0.82rem;
     color: var(--text-1);
   }
-  .org-search::placeholder { color: var(--text-3); opacity: 0.6; }
+  .org-search::placeholder {
+    color: var(--text-3);
+    opacity: 0.6;
+  }
   .org-clear {
     background: none;
     border: none;
@@ -906,7 +1074,9 @@
     opacity: 0.6;
     transition: opacity 0.15s;
   }
-  .org-clear:hover { opacity: 1; }
+  .org-clear:hover {
+    opacity: 1;
+  }
   .selected-pill {
     display: inline-flex;
     align-items: center;
@@ -940,7 +1110,9 @@
     opacity: 0.7;
     transition: opacity 0.15s;
   }
-  .clear-all:hover { opacity: 1; }
+  .clear-all:hover {
+    opacity: 1;
+  }
   .org-list {
     max-height: 260px;
     overflow-y: auto;
@@ -976,9 +1148,15 @@
     font-family: var(--font-body);
     transition: background 0.12s;
   }
-  .org-row:last-child { border-bottom: none; }
-  .org-row:hover { background: rgba(255, 255, 255, 0.04); }
-  .org-row.selected { background: rgba(0, 176, 155, 0.06); }
+  .org-row:last-child {
+    border-bottom: none;
+  }
+  .org-row:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .org-row.selected {
+    background: rgba(0, 176, 155, 0.06);
+  }
   .org-check {
     width: 16px;
     height: 16px;
@@ -995,10 +1173,27 @@
     border-color: var(--teal);
     color: #fff;
   }
-  .org-info { flex: 1; min-width: 0; }
-  .org-name { font-size: 0.82rem; font-weight: 600; color: var(--text-1); }
-  .org-type { font-size: 0.62rem; color: var(--text-3); margin-top: 1px; text-transform: capitalize; }
-  .org-empty { padding: 20px; text-align: center; font-size: 0.78rem; color: var(--text-3); }
+  .org-info {
+    flex: 1;
+    min-width: 0;
+  }
+  .org-name {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-1);
+  }
+  .org-type {
+    font-size: 0.62rem;
+    color: var(--text-3);
+    margin-top: 1px;
+    text-transform: capitalize;
+  }
+  .org-empty {
+    padding: 20px;
+    text-align: center;
+    font-size: 0.78rem;
+    color: var(--text-3);
+  }
 
   /* ── Navigation row ── */
   .nav-row {
@@ -1021,7 +1216,9 @@
     font-weight: 600;
     color: var(--text-2);
     cursor: pointer;
-    transition: background 0.15s, border-color 0.15s;
+    transition:
+      background 0.15s,
+      border-color 0.15s;
   }
   .back-btn:hover {
     background: rgba(255, 255, 255, 0.08);
@@ -1042,7 +1239,10 @@
     font-weight: 700;
     color: #fff;
     cursor: pointer;
-    transition: background 0.15s, transform 0.15s, box-shadow 0.15s;
+    transition:
+      background 0.15s,
+      transform 0.15s,
+      box-shadow 0.15s;
     box-shadow: 0 4px 18px rgba(0, 176, 155, 0.28);
   }
   .next-btn:hover,
@@ -1051,7 +1251,10 @@
     transform: translateY(-1px);
     box-shadow: 0 8px 24px rgba(0, 176, 155, 0.36);
   }
-  .submit-btn:disabled { opacity: 0.6; cursor: default; }
+  .submit-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
 
   /* ── Error banner ── */
   .error-banner {
@@ -1075,7 +1278,11 @@
     border-radius: 50%;
     animation: spin 0.65s linear infinite;
   }
-  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
 
   /* ── Footer ── */
   .card-footer {
@@ -1085,7 +1292,16 @@
     color: var(--text-3);
     border-top: 1px solid var(--rim);
   }
-  .card-footer strong { color: var(--text-2); font-weight: 600; }
-  .card-footer a { color: var(--teal); text-decoration: none; font-weight: 600; }
-  .card-footer a:hover { text-decoration: underline; }
+  .card-footer strong {
+    color: var(--text-2);
+    font-weight: 600;
+  }
+  .card-footer a {
+    color: var(--teal);
+    text-decoration: none;
+    font-weight: 600;
+  }
+  .card-footer a:hover {
+    text-decoration: underline;
+  }
 </style>
