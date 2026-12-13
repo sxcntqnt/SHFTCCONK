@@ -162,6 +162,8 @@ export const actions: Actions = {
       orgIds: formData.getAll("org_ids") as string[],
     }
 
+    // Validate submitted profile data before attempting persistence.
+
     const parsed = profileCreateSchema.safeParse(raw)
 
     if (!parsed.success) {

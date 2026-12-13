@@ -40,6 +40,8 @@
       organizations: Organization[]
       linkedOrgIds: string[]
       returnTo: string | null
+      csrfToken: string
+
     }
     form: FormResult
   }
@@ -133,7 +135,7 @@
     fetch("?/trackStep", {
       method: "POST",
       body,
-      headers: { "x-sveltekit-action": "true" },
+      headers: { "x-sveltekit-action": "true","x-csrf-token": data.csrfToken,},
       keepalive: true,
     }).catch(() => {})
   }
@@ -216,6 +218,7 @@
     </div>
 
     <form method="POST" action="?/updateProfile" use:enhance={handleSubmit}>
+      <input type="hidden" name="csrf-token"  value={data.csrfToken}  />
       <input type="hidden" name="returnTo" value={data.returnTo ?? ""} />
       {#each [...selectedOrgs] as orgId}
         <input type="hidden" name="org_ids" value={orgId} />
