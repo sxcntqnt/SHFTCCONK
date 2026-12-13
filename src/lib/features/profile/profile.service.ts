@@ -66,6 +66,10 @@ export interface Organization {
   county: string | null
 }
 
+export interface SaveProfileSuccess {
+  onboardingCompleted: boolean
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Profile completeness gate
 // ─────────────────────────────────────────────────────────────────────────────
@@ -154,7 +158,11 @@ export async function saveProfile(
   profileId: string,
   input: ProfileInput,
   options: { completeOnboarding?: boolean } = {},
-): Promise<ProfileValidationError | { serverError: string } | null> {
+): Promise<
+  ProfileValidationError |
+  { serverError: string } |
+  SaveProfileSuccess
+> {
   const validationError = validateProfileInput(input)
 
   if (validationError) return validationError
@@ -162,7 +170,9 @@ export async function saveProfile(
   const normalisedPhone = normalisePhone(input.phone)
 
   try {
-    await withProfileContext(profileId, async (tx) => {
+    const saveResult = await withProfileContext(profileId, async (tx) => {
+      let onboardingCompleted = false
+
       // 1. Upsert profile.
       await tx`
         INSERT INTO profiles (
@@ -325,33 +335,39 @@ export async function saveProfile(
           )
         }
 
-        await tx`
-          UPDATE profiles
-          SET
-            onboarding_status = 'ACTIVE',
-            updated_at = now()
-          WHERE id = ${profileId}
-            AND kyc_status = 'approved'
-        `
+        // Only report a completion when the status actually transitions.
+        onboardingCompleted = profile.onboarding_status !== "ACTIVE"
+
+        if (onboardingCompleted) {
+          await tx`
+            UPDATE profiles
+            SET
+              onboarding_status = 'ACTIVE',
+              updated_at = now()
+            WHERE id = ${profileId}
+              AND kyc_status = 'approved'
+              AND onboarding_status IS DISTINCT FROM 'ACTIVE'
+          `
+        }
       }
+
+      // Return metadata from the transaction.
+      return { onboardingCompleted }
     })
 
-    logger.info(
-      "[profile.service] Profile saved successfully",
-      {
-        profileId,
-        completeOnboarding: options.completeOnboarding ?? false,
-      },
-    )
+    logger.info("[profile.service] Profile saved successfully", {
+      profileId,
+      completeOnboarding: options.completeOnboarding ?? false,
+      onboardingCompleted: saveResult.onboardingCompleted,
+    })
 
-    if (options.completeOnboarding) {
-      logger.info(
-        "[profile.service] Passenger onboarding completed",
-        { profileId },
-      )
+    if (saveResult.onboardingCompleted) {
+      logger.info("[profile.service] Passenger onboarding completed", {
+        profileId,
+      })
     }
 
-    return null
+    return saveResult
   } catch (error) {
     logger.error("[profile.service] Profile save failed", {
       profileId,

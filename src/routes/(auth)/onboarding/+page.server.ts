@@ -1,3 +1,4 @@
+
 // src/routes/(auth)/onboarding/+page.server.ts
 //
 // Intent picker — shown ONLY to self-registering passengers.
@@ -5,29 +6,19 @@
 // WHO LANDS HERE:
 //   - New users who signed up directly (no invite)
 //   - They see one selectable intent: passenger
-//   - ALL other roles (crew, operator, owner, org staff) arrive via
-//     invite token which pre-sets kyc_intent — they skip this page
-//     entirely and land on /onboarding/[intent] directly
+//   - All other roles arrive through an organisation invitation.
 //
 // FLOW:
-//   New signup → /onboarding (this page, passenger only)
-//             → setIntent action → profile.kyc_intent = 'passenger'
-//             → /onboarding/passenger (Ballerine kyc_light)
-//             → /onboarding/passenger/pending
-//             → webhook fires → actor created
-//             → /onboarding/passenger/create_profile?rebootstrap=1
+//   New signup → /onboarding
+//             → setIntent
+//             → profiles.kyc_intent = 'passenger'
+//             → /onboarding/passenger
 //
-//   Invite flow → redeem_invite sets kyc_intent on profile
-//              → /onboarding/[intent] (skips this page)
-//              → Ballerine kyc_full_ntsa
-//              → webhook fires → actor created (pending, org approves)
-//              → /onboarding/[intent]/create_profile?rebootstrap=1
-//
-// WHY PASSENGER ONLY FOR SELF-REGISTRATION:
-//   Roles (except PASSENGER) are organization-assigned — not user-selected.
-//   An operator cannot self-declare as DRIVER. Only an org inviting them
-//   can grant that capability. Onboarding = identity completion, not
-//   role assignment.
+// SECURITY:
+//   - Intent is restricted to SELF_SELECTABLE_INTENTS.
+//   - Database remains the source of truth.
+//   - Analytics uses the authenticated user UUID, never personal details.
+//   - Analytics failures must never interrupt onboarding.
 
 import type { Actions, PageServerLoad } from "./$types";
 import { fail, redirect } from "@sveltejs/kit";
@@ -40,17 +31,18 @@ import {
 
 import { setIntentSchema } from "$lib/security/onboarding.schema";
 import { withProfileContext } from "$lib/server/pg";
+import { trackOnboarding } from "$lib/server/onboarding-analytics";
+import { logger } from "$lib/utils/logger";
 
 export const load: PageServerLoad = async ({ locals }) => {
-  const { userState } = locals;
+  const { userState, auth } = locals;
 
   // AuthGuard + UserStateHandle should already have populated this.
-  // If not, treat it as an invalid session.
   if (!userState) {
     throw redirect(303, "/login/sign_in");
   }
 
-  // ── Already verified → send to the correct dashboard ───────────────────
+  // Already verified users should not re-enter onboarding.
   if (!userState.isGuest) {
     const intent = (userState.profile as any).kyc_intent as string | null;
 
@@ -60,7 +52,7 @@ export const load: PageServerLoad = async ({ locals }) => {
     );
   }
 
-  // ── Mid-flow → continue onboarding ─────────────────────────────────────
+  // Users with an existing intent should resume that journey.
   const kycIntent =
     (userState.profile as any).kyc_intent as string | null;
 
@@ -68,7 +60,15 @@ export const load: PageServerLoad = async ({ locals }) => {
     throw redirect(303, `/onboarding/${kycIntent}`);
   }
 
-  // ── Fresh signup ───────────────────────────────────────────────────────
+  // Record entry into the self-registration intent picker.
+  if (auth.user?.id) {
+    trackOnboarding(auth.user.id, "onboarding_entered", {
+      stage: "intent_selection",
+      step: "intent_selection",
+      source: "self_registration",
+    });
+  }
+
   return {};
 };
 
@@ -82,11 +82,9 @@ export const actions: Actions = {
 
     const formData = await request.formData();
 
-    const raw = {
+    const parsed = setIntentSchema.safeParse({
       intent: formData.get("intent"),
-    };
-
-    const parsed = setIntentSchema.safeParse(raw);
+    });
 
     if (!parsed.success) {
       return fail(400, {
@@ -117,22 +115,28 @@ export const actions: Actions = {
         `;
 
         if (rows.length !== 1) {
-          throw new Error(
-            `Profile ${profileId} not found during onboarding.`,
-          );
+          throw new Error("Profile not found during onboarding.");
         }
       });
     } catch (err) {
-      console.error(
-        "[onboarding] Failed to persist onboarding intent:",
-        err,
-      );
+      logger.error("[onboarding] Failed to persist onboarding intent", {
+        errorName: err instanceof Error ? err.name : "UnknownError",
+      });
 
       return fail(500, {
         message: "Failed to save intent. Please try again.",
       });
     }
 
+    // Only emit this after the database confirms the intent was saved.
+    trackOnboarding(auth.user.id, "onboarding_intent_selected", {
+      intent,
+      stage: "intent_selection",
+      step: "intent_selection",
+      source: "self_registration",
+    });
+
     throw redirect(303, `/onboarding/${intent}`);
   },
 };
+

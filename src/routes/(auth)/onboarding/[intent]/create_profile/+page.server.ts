@@ -124,6 +124,7 @@ export const load: PageServerLoad = async ({ locals, url, params }) => {
 
 // ── Actions ───────────────────────────────────────────────────────────────────
 
+
 export const actions: Actions = {
   // ── Update profile ─────────────────────────────────────────────────────────
 
@@ -163,7 +164,6 @@ export const actions: Actions = {
     }
 
     // Validate submitted profile data before attempting persistence.
-
     const parsed = profileCreateSchema.safeParse(raw)
 
     if (!parsed.success) {
@@ -177,13 +177,12 @@ export const actions: Actions = {
 
     const input = parsed.data
 
-    // Persist profile before recording successful completion.
+    // Persist profile and activate onboarding transactionally.
     const result = await saveProfile(profileId, input, {
-        completeOnboarding: true,
+      completeOnboarding: true,
     })
 
-
-    if (result && "fields" in result) {
+    if ("fields" in result) {
       return fail(400, {
         errorFields: result.fields,
         errorMessage: result.message,
@@ -192,7 +191,7 @@ export const actions: Actions = {
       })
     }
 
-    if (result && "serverError" in result) {
+    if ("serverError" in result) {
       return fail(500, {
         errorFields: [],
         errorMessage: result.serverError,
@@ -201,26 +200,27 @@ export const actions: Actions = {
       })
     }
 
-    // Track successful completion of step 3.
+    // Track successful completion of step 3 after persistence.
     trackOnboarding(auth.user.id, "onboarding_step_completed", {
       intent: params.intent,
-      profile_id: profileId,
       step: 3,
       step_name: STEP_NAMES[2],
       total_steps: STEP_NAMES.length,
     })
 
-    // Track successful profile creation.
-    trackOnboarding(auth.user.id, "profile_created", {
-      intent: params.intent,
-      profile_id: profileId,
-      has_company: Boolean(input.companyName),
-      org_count: input.orgIds.length,
-    })
+    // Only track onboarding completion on the actual DB transition to ACTIVE.
+    if (result.onboardingCompleted) {
+      trackOnboarding(auth.user.id, "onboarding_completed", {
+        intent: params.intent,
+        source: "profile_completion",
+      })
+    }
 
     // ── Post-save redirect ───────────────────────────────────────────────────
 
-    const returnPath = returnTo ? withRebootstrap(returnTo, request.url) : null
+    const returnPath = returnTo
+      ? withRebootstrap(returnTo, request.url)
+      : null
 
     if (returnPath) {
       throw redirect(303, returnPath)
@@ -247,7 +247,7 @@ export const actions: Actions = {
   // ── Track onboarding steps ─────────────────────────────────────────────────
 
   trackStep: async ({ request, locals, params }) => {
-    const { auth, profileId } = locals
+    const { auth } = locals
 
     if (!auth.user) {
       throw redirect(303, "/login")
@@ -265,9 +265,8 @@ export const actions: Actions = {
       return fail(400)
     }
 
-    trackOnboarding(auth.user.id, "onboarding_step_completed", {
+    trackOnboarding(auth.user.id, "onboarding_step_advanced", {
       intent: params.intent,
-      profile_id: profileId,
       step,
       step_name: STEP_NAMES[step - 1],
       total_steps: STEP_NAMES.length,

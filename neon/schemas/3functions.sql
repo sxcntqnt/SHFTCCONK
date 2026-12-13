@@ -426,6 +426,10 @@ begin
         'website', p.website,
         'unsubscribed', p.unsubscribed,
         'permissions_version', p.permissions_version
+        'kyc_intent', p.kyc_intent,
+        'kyc_status', p.kyc_status,
+        'onboarding_status', p.onboarding_status
+
       )
       from profiles p where p.id = current_profile_id
     ),
