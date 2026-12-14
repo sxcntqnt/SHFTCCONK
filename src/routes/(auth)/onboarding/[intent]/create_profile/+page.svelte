@@ -4,6 +4,7 @@
   import { applyAction, enhance } from "$app/forms"
   import type { SubmitFunction } from "@sveltejs/kit"
   import type { Organization } from "./+page.server"
+  import { SaccoSearch } from "./saccoSearch"
   import VehicleProgress from "$lib/components/fleet/VehicleProgress.svelte"
 
   interface Profile {
@@ -35,19 +36,22 @@
   }
 
   interface Props {
-    data: {
-      user: { email: string }
-      profile: Profile | null
-      organizations: Organization[]
-      linkedOrgIds: string[]
-      returnTo: string | null
-      csrfToken: string
+    data?: {
+      user?: { email?: string }
+      profile?: Profile | null
+      organizations?: Organization[]
+      linkedOrgIds?: string[]
+      returnTo?: string | null
+      csrfToken?: string
     }
-    form: FormResult
+    form?: FormResult
   }
 
   let { data, form }: Props = $props()
-  let { user, profile, organizations, linkedOrgIds } = data
+  let user = $derived(data?.user)
+  let profile = $derived(data?.profile ?? null)
+  let organizations = $derived(Array.isArray(data?.organizations) ? data.organizations : [])
+  let linkedOrgIds = $derived(Array.isArray(data?.linkedOrgIds) ? data.linkedOrgIds : [])
 
   // ── Step state ──────────────────────────────────────────────────────
   let step = $state(1)
@@ -56,39 +60,78 @@
   // ── Form state ──────────────────────────────────────────────────────
   let loading = $state(false)
 
-  let fullName = $state(form?.fullName ?? profile?.full_name ?? "")
-  let phone = $state(form?.phone ?? profile?.phone ?? "")
-  let companyName = $state(form?.companyName ?? profile?.company_name ?? "")
-  let website = $state(form?.website ?? profile?.website ?? "")
+  let fullName = $state("")
+  let phone = $state("")
+  let companyName = $state("")
+  let website = $state("")
 
-  let startingLocations = $state(profile?.starting_locations ?? "")
-  let destinations = $state(profile?.destinations ?? "")
-  let highwayCorridors = $state<string[]>(profile?.highway_corridors ?? [])
-  let routesToTrack = $state<string[]>(profile?.routes_to_track ?? [])
-  let preferredVehicleType = $state<string[]>(
-    profile?.preferred_vehicle_type ?? [],
-  )
-  let socialMediaLinks = $state(profile?.social_media_links ?? "")
-  let emergencyContacts = $state(profile?.emergency_contacts ?? "")
-  let languagesSpoken = $state<string[]>(profile?.languages_spoken ?? [])
-  let workingHoursStart = $state(profile?.working_hours_start ?? "")
-  let workingHoursEnd = $state(profile?.working_hours_end ?? "")
-  let timeZone = $state(profile?.time_zone ?? "Africa/Nairobi")
+  let startingLocations = $state("")
+  let destinations = $state("")
+  let highwayCorridors = $state<string[]>([])
+  let routesToTrack = $state<string[]>([])
+  let preferredVehicleType = $state<string[]>([])
+  let socialMediaLinks = $state("")
+  let emergencyContacts = $state("")
+  let languagesSpoken = $state<string[]>([])
+  let workingHoursStart = $state("")
+  let workingHoursEnd = $state("")
+  let timeZone = $state("Africa/Nairobi")
+
+  $effect(() => {
+    fullName = form?.fullName ?? profile?.full_name ?? ""
+    phone = form?.phone ?? profile?.phone ?? ""
+    companyName = form?.companyName ?? profile?.company_name ?? ""
+    website = form?.website ?? profile?.website ?? ""
+
+    startingLocations = profile?.starting_locations ?? ""
+    destinations = profile?.destinations ?? ""
+    highwayCorridors = profile?.highway_corridors ?? []
+    routesToTrack = profile?.routes_to_track ?? []
+    preferredVehicleType = profile?.preferred_vehicle_type ?? []
+    socialMediaLinks = profile?.social_media_links ?? ""
+    emergencyContacts = profile?.emergency_contacts ?? ""
+    languagesSpoken = profile?.languages_spoken ?? []
+    workingHoursStart = profile?.working_hours_start ?? ""
+    workingHoursEnd = profile?.working_hours_end ?? ""
+    timeZone = profile?.time_zone ?? "Africa/Nairobi"
+  })
 
   // ── Organisation selector ───────────────────────────────────────────
-  let selectedOrgs = $state<Set<string>>(new Set(linkedOrgIds))
+  let selectedOrgs = $state<Set<string>>(new Set())
   let orgSearch = $state("")
+  let orgSearchFocused = $state(false)
 
-  let filteredOrgs = $derived(
-    organizations.filter(
-      (o) =>
-        o.name.toLowerCase().includes(orgSearch.toLowerCase()) ||
-        (o.county ?? "").toLowerCase().includes(orgSearch.toLowerCase()),
-    ),
-  )
+  $effect(() => {
+    selectedOrgs = new Set(linkedOrgIds)
+  })
 
-  let groupedOrgs = $derived(() => {
+  interface SearchableOrg {
+    org: Organization
+    sacco_company: string
+  }
+
+  let orgSearchEngine = $derived.by(() => {
+    const items: SearchableOrg[] = organizations.map((org) => ({
+      org,
+      sacco_company: [org.name, org.county ?? "", org.type ?? ""]
+        .filter(Boolean)
+        .join(" "),
+    }))
+
+    return new SaccoSearch(items)
+  })
+
+  let filteredOrgs = $derived.by(() => {
+    const q = orgSearch.trim()
+    if (!q) return organizations
+
+    const limit = Math.max(organizations.length, 50)
+    return orgSearchEngine.search(q, 0.4, limit).map((hit) => hit.item.org)
+  })
+
+  let groupedOrgs = $derived.by<[string, Organization[]][]>(() => {
     const map = new Map<string, Organization[]>()
+    const isSearching = Boolean(orgSearch.trim())
 
     for (const org of filteredOrgs) {
       const key = org.county ?? "Other"
@@ -100,7 +143,9 @@
       map.get(key)!.push(org)
     }
 
-    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
+    const entries = [...map.entries()]
+    // Keep SaccoSearch's relevance order during search; sort alphabetically by county when browsing
+    return isSearching ? entries : entries.sort(([a], [b]) => a.localeCompare(b))
   })
 
   function toggleOrg(id: string) {
@@ -154,7 +199,7 @@
       body,
       headers: {
         "x-sveltekit-action": "true",
-        "x-csrf-token": data.csrfToken,
+        "x-csrf-token": data?.csrfToken ?? "",
       },
       keepalive: true,
     }).catch(() => {})
@@ -254,9 +299,9 @@
 
     <!-- Profile form -->
     <form method="POST" action="?/updateProfile" use:enhance={handleSubmit}>
-      <input type="hidden" name="csrf-token" value={data.csrfToken} />
+      <input type="hidden" name="csrf-token" value={data?.csrfToken ?? ""} />
 
-      <input type="hidden" name="returnTo" value={data.returnTo ?? ""} />
+      <input type="hidden" name="returnTo" value={data?.returnTo ?? ""} />
 
       {#each [...selectedOrgs] as orgId}
         <input type="hidden" name="org_ids" value={orgId} />
@@ -468,7 +513,7 @@
           </div>
 
           <div class="field">
-            <label class="field-label" for="preferredWorkingHours">
+            <label class="field-label" for="workingHoursStart">
               Preferred Working Hours
               <span class="optional">optional</span>
             </label>
@@ -529,24 +574,35 @@
           {#if organizations.length === 0}
             <div class="org-empty">No organisations found.</div>
           {:else}
-            <div class="org-search-wrap">
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
+            <div
+              class="org-search-wrap"
+              class:focused={orgSearchFocused}
+              class:has-value={Boolean(orgSearch)}
+            >
+              <span class="org-search-icon" aria-hidden="true">
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+              </span>
 
               <input
-                type="text"
-                placeholder="Search by name or county…"
+                type="search"
+                placeholder="Search by name, county, or type…"
                 class="org-search"
+                aria-label="Search organisations by name, county, or type"
                 bind:value={orgSearch}
+                onfocus={() => (orgSearchFocused = true)}
+                onblur={() => (orgSearchFocused = false)}
               />
 
               {#if orgSearch}
@@ -554,12 +610,31 @@
                   type="button"
                   class="org-clear"
                   onclick={() => (orgSearch = "")}
-                  aria-label="Clear search"
+                  aria-label="Clear organisation search"
                 >
-                  ✕
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M18 6 6 18" />
+                    <path d="m6 6 12 12" />
+                  </svg>
                 </button>
               {/if}
             </div>
+
+            {#if orgSearch.trim()}
+              <div class="org-match-count">
+                {filteredOrgs.length}
+                {filteredOrgs.length === 1 ? "match" : "matches"}
+              </div>
+            {/if}
 
             {#if selectedOrgs.size > 0}
               <div class="selected-pill">
@@ -580,7 +655,7 @@
             {/if}
 
             <div class="org-list">
-              {#each groupedOrgs() as [county, orgs]}
+              {#each groupedOrgs as [county, orgs]}
                 <div class="org-group">
                   <div class="org-group-label">{county}</div>
 
@@ -718,7 +793,6 @@
     </div>
   </div>
 </div>
-
 <style>
   .page {
     /* Matatu Pulse theme tokens */
@@ -1036,23 +1110,44 @@
     flex-shrink: 0;
   }
 
-  /* ── Org selector ── */
+  /* ── Org selector & search ── */
   .org-search-wrap {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 12px;
+    padding: 9px 12px;
     background: rgba(255, 255, 255, 0.03);
     border: 1px solid rgba(255, 255, 255, 0.09);
     border-radius: 10px;
     margin-bottom: 8px;
+    transition:
+      border-color 0.15s,
+      background 0.15s,
+      box-shadow 0.15s;
   }
-  .org-search-wrap svg {
-    opacity: 0.4;
+  .org-search-wrap.focused {
+    border-color: rgba(0, 176, 155, 0.45);
+    background: rgba(255, 255, 255, 0.05);
+    box-shadow: 0 0 0 3px rgba(0, 176, 155, 0.08);
+  }
+  .org-search-wrap.has-value {
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .org-search-icon {
+    display: flex;
+    align-items: center;
+    color: var(--text-3);
+    opacity: 0.65;
     flex-shrink: 0;
+    transition: color 0.15s, opacity 0.15s;
+  }
+  .org-search-wrap.focused .org-search-icon {
+    color: var(--teal);
+    opacity: 1;
   }
   .org-search {
     flex: 1;
+    min-width: 0;
     background: none;
     border: none;
     outline: none;
@@ -1065,18 +1160,33 @@
     opacity: 0.6;
   }
   .org-clear {
-    background: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.07);
     border: none;
-    color: var(--text-3);
+    color: var(--text-2);
     cursor: pointer;
-    font-size: 0.75rem;
-    padding: 0 2px;
-    opacity: 0.6;
-    transition: opacity 0.15s;
+    flex-shrink: 0;
+    transition: background 0.15s, color 0.15s;
   }
   .org-clear:hover {
-    opacity: 1;
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--text-1);
   }
+  .org-match-count {
+    font-size: 0.64rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-bottom: 8px;
+  }
+
+
   .selected-pill {
     display: inline-flex;
     align-items: center;
