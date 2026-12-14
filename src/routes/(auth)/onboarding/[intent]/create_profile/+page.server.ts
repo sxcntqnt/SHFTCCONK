@@ -78,8 +78,9 @@ export const load: PageServerLoad = async ({ locals, url, params }) => {
     throw redirect(303, "/login")
   }
 
-  // Already complete: go to role dashboard or a safe local return URL
-  if (userState && _hasFullProfile(userState.profile)) {
+  // Only redirect users whose onboarding is actually complete.
+  // A populated name and phone number do not prove onboarding activation.
+  if (userState?.isVerified && _hasFullProfile(userState.profile)) {
     const next = url.searchParams.get("next")
 
     const intent =

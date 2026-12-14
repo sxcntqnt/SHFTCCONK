@@ -1,4 +1,3 @@
-```ts
 // src/routes/(auth)/crew/dashboard/+layout.ts
 //
 // Crew dashboard access guard.
@@ -50,4 +49,3 @@ export const load: LayoutLoad = async ({ parent, url }) => {
     userState,
   }
 }
-```

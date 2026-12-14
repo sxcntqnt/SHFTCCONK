@@ -160,7 +160,6 @@ function resolveOnboardingDestination(
 // ─────────────────────────────────────────────────────────────────────────────
 // Handle
 // ─────────────────────────────────────────────────────────────────────────────
-
 export const userStateHandle: Handle = async ({ event, resolve }) => {
   const { pathname, search } = event.url
   const user = event.locals.auth.user
@@ -173,10 +172,13 @@ export const userStateHandle: Handle = async ({ event, resolve }) => {
   const { profileId } = event.locals
 
   if (!profileId) {
-    logger.warn("[hooks:userStateHandle] Skipping resolution: missing profileId", {
-      userId: user.id,
-      pathname,
-    })
+    logger.warn(
+      "[hooks:userStateHandle] Skipping resolution: missing profileId",
+      {
+        userId: user.id,
+        pathname,
+      },
+    )
 
     return resolve(event)
   }
@@ -200,9 +202,9 @@ export const userStateHandle: Handle = async ({ event, resolve }) => {
         actor.status === "active",
     )
 
-    // ───────────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
     // Incomplete onboarding
-    // ───────────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
 
     if (!state.isVerified) {
       const destination = resolveOnboardingDestination(
@@ -211,24 +213,26 @@ export const userStateHandle: Handle = async ({ event, resolve }) => {
       )
 
       if (destination) {
-        const currentPath = pathname + search
+        const destinationUrl = new URL(destination, event.url)
 
-        if (currentPath !== destination) {
+        const isAtDestination =
+          pathname === destinationUrl.pathname &&
+          (!destinationUrl.search ||
+            search === destinationUrl.search)
+
+        if (!isAtDestination) {
           throw redirect(303, destination)
         }
       }
 
       if (state.isGuest && !isOnboardingPath(pathname)) {
-        throw redirect(
-          303,
-          destination ?? "/onboarding",
-        )
+        throw redirect(303, destination ?? "/onboarding")
       }
     }
 
-    // ───────────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
     // Verified users
-    // ───────────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
 
     if (state.isVerified) {
       const preferredContext = (
@@ -260,12 +264,16 @@ export const userStateHandle: Handle = async ({ event, resolve }) => {
       throw err
     }
 
-    logger.error("[hooks:userStateHandle] User state resolution failed", {
-      userId: user.id,
-      pathname,
-      error: err instanceof Error ? err.message : String(err),
-    })
+    logger.error(
+      "[hooks:userStateHandle] User state resolution failed",
+      {
+        userId: user.id,
+        pathname,
+        error: err instanceof Error ? err.message : String(err),
+      },
+    )
   }
 
   return resolve(event)
 }
+

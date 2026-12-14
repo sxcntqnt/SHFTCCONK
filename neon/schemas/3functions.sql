@@ -425,7 +425,7 @@ begin
         'avatar_url', p.avatar_url,
         'website', p.website,
         'unsubscribed', p.unsubscribed,
-        'permissions_version', p.permissions_version
+        'permissions_version', p.permissions_version,
         'kyc_intent', p.kyc_intent,
         'kyc_status', p.kyc_status,
         'onboarding_status', p.onboarding_status
