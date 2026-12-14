@@ -70,9 +70,13 @@ export const load: LayoutLoad = async ({ data, url }) => {
     const current      = get(sessionStore)
     const forceRefresh = url.searchParams.has("rebootstrap")
 
+    const serverPermissionsVersion =
+      data.bootstrapPayload.profile?.permissions_version ?? 1
+
     const needsBootstrap =
       !current.initialized ||
       current.profile?.id !== data.bootstrapPayload.profile?.id ||
+      current.permissionsVersion !== serverPermissionsVersion ||
       forceRefresh
 
     if (needsBootstrap) {

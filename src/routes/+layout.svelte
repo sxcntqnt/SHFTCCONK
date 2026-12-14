@@ -47,6 +47,7 @@
   import { expoOut } from "svelte/easing"
   import { slide } from "svelte/transition"
   import { sessionStore } from "$lib/features/auth/stores/auth"
+  import { get } from "svelte/store"
 
   interface Props {
     children?: import("svelte").Snippet
@@ -58,9 +59,8 @@
     const POLL_INTERVAL_MS = 60_000 // 60 seconds
 
     const versionPollInterval = setInterval(() => {
-      const s = sessionStore.get?.() // see note below
-      // sessionStore is a plain Svelte store; read via get() from
-      // 'svelte/store' if not already imported elsewhere in this file.
+      const s = get(sessionStore)
+
       if (!s?.initialized || !s?.profile) return
 
       invalidateAll()

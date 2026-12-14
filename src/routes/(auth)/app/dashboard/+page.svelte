@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { getContext } from "svelte"
+  import { getContext, onMount } from "svelte"
   import type { Writable } from "svelte/store"
   import { browser } from "$app/environment"
+
   import SearchBar from "$lib/components/SearchBar.svelte"
   import Favorites from "$lib/components/Favorites.svelte"
   import TipCrew from "$lib/components/TipCrew.svelte"
@@ -11,6 +12,7 @@
   import NextTripCard from "$lib/components/NextTripCard.svelte"
   import QuickPlanner from "$lib/components/QuickPlanner.svelte"
   import InsightsSnapshot from "$lib/components/InsightsSnapshot.svelte"
+
   import {
     filteredDrivers,
     filteredMatatus,
@@ -19,69 +21,70 @@
     isLoadingFavorites,
     loadFavoriteData,
   } from "$lib/features/dashboard/stores/DashboardStore"
-  import {
-    sessionStore,
-    activeActor,
-    can,
-  } from "$lib/features/auth/stores/auth"
-  import { onMount } from "svelte"
 
   let { data } = $props()
+
+  const userState = $derived(data.userState)
+  const activeContext = $derived(data.activeContext)
+
+  const profile = $derived(userState.profile)
+
+  const actors = $derived(
+    userState.actors.filter(
+      (actor: any) => actor.status === "active",
+    ),
+  )
+
+  const currentActor = $derived(
+    actors.find(
+      (actor: any) => actor.id === activeContext?.actorId,
+    ) ?? null,
+  )
+
+  const isVerified = $derived(userState.isVerified)
+
+  const isPaying = $derived(userState.hasPaidPlan)
+
+  function checkCan(action: string): boolean {
+    return activeContext?.permissions?.includes(action) ?? false
+  }
+
+  let canViewInsights = $derived(
+    checkCan("analytics.view"),
+  )
+
+  let canManageCrew = $derived(
+    checkCan("crew.manage") ||
+      actors.some((actor: any) =>
+        [
+          "DRIVER",
+          "CONDUCTOR",
+          "FLEET_MANAGER",
+          "STAGE_OPERATOR",
+          "OWNER",
+          "VEHICLE_OWNER",
+        ].includes(actor.type),
+      ),
+  )
+
+  let showOnboardingBanner = $state(
+    !!data.onboardingComplete,
+  )
+
+  let showVerificationBanner = $state(true)
+
+  const adminSectionStore: Writable<string> =
+    getContext("adminSection")
 
   onMount(() => {
     loadFavoriteData()
   })
 
-  // Set adminSection context
-  const adminSectionStore: Writable<string> = getContext("adminSection")
   $effect(() => {
-    if (browser && adminSectionStore) adminSectionStore.set("dashboard")
-  })
-
-  // ─── Session-derived state for banners ───
-  let session = $derived($sessionStore)
-  let profile = $derived(session?.profile ?? null)
-  let actors = $derived(
-    session?.actors?.filter((a: any) => a.status === "active") ?? [],
-  )
-  let currentActor = $derived($activeActor)
-
-  // Verification status: user has at least one active actor that isn't just passenger
-  let isVerified = $derived(
-    actors.some((a: any) => a.status === "active" && a.type !== "passenger"),
-  )
-
-  // Pending verification: user has a pending actor_request
-  let hasPendingRequest = $derived(
-    data.pendingRequests && data.pendingRequests.length > 0,
-  )
-
-  // Subscription status: check if user has an active Stripe subscription
-  // This comes from layout data or page data
-  let isPaying = $derived(data.hasActiveSubscription ?? false)
-
-  // Permission helpers — can() is a plain function, not a store
-  function checkCan(action: string): boolean {
-    try {
-      return can(action)
-    } catch {
-      return false
+    if (browser && adminSectionStore) {
+      adminSectionStore.set("dashboard")
     }
-  }
-
-  let canViewInsights = $derived(checkCan("analytics.view"))
-  let canManageCrew = $derived(
-    checkCan("crew.manage") ||
-      actors.some((a: any) =>
-        ["driver", "conductor", "fleet_owner", "stage_operator"].includes(
-          a.type,
-        ),
-      ),
-  )
-
-  // Banner dismiss states
-  let showOnboardingBanner = $state(!!data.onboardingComplete)
-  let showVerificationBanner = $state(true)
+  })
 </script>
 
 <svelte:head>

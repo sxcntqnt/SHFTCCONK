@@ -1,92 +1,124 @@
 // src/routes/(auth)/app/dashboard/+page.ts
 //
-// Smart dashboard router.
-// Routes users to their appropriate section based on actors.
-// Also passes verification + subscription status for banner display.
+// Dashboard router — internal auth / UserState edition.
+//
+// Source of truth:
+//   - userState: resolved identity, actors, verification and assignments
+//   - activeContext: resolved permissions and current operational context
+//
+// No legacy sessionStore, activeActor or jurisdiction helpers.
 
 import { redirect } from "@sveltejs/kit"
-import { get } from "svelte/store"
-import {
-  sessionStore,
-  getJurisdictionOrgIds,
-} from "$lib/features/auth/stores/auth"
 import { ROLES } from "$lib/features/auth/stores/roles"
 import type { PageLoad } from "./$types"
 
 export const load: PageLoad = async ({ parent, url }) => {
-  const { session } = await parent()
-  if (!session) {
+  const { userState, activeContext } = await parent()
+
+  if (!userState) {
     redirect(303, "/login/sign_in")
   }
 
-  const s = get(sessionStore)
-  if (!s.initialized) {
-    return {
-      destinations: [],
-      reason: null,
-      pendingRequests: [],
-      hasActiveSubscription: false,
-    }
-  }
-
-  const actorTypes = new Set(
-    s.actors.filter((a) => a.status === "active").map((a) => a.type),
+  const activeActors = userState.actors.filter(
+    (actor) => actor.status === "active",
   )
-  const orgIds = getJurisdictionOrgIds()
+
+  const actorTypes = new Set(activeActors.map((actor) => actor.type))
+
+  const orgMemberships = userState.assignments.orgMemberships
+  const orgIds = [...new Set(
+    orgMemberships.map((membership) => membership.organization_id),
+  )]
+
   const reason = url.searchParams.get("reason")
+  const onboardingComplete =
+    url.searchParams.get("onboarding") === "complete"
+  const requestedRole = url.searchParams.get("role")
 
-  // ─── Verification status ──────────────────
-  // Check for pending actor_requests
-  const pendingRequests = (s as any).pendingRequests ?? []
+  const hasPaidPlan = userState.hasPaidPlan
 
-  // ─── Subscription status ──────────────────
-  // This should come from the session bootstrap or layout data.
-  // Check if the session has subscription info from custom_access_token_hook
-  const hasActiveSubscription =
-    (s as any).hasActiveSubscription ??
-    (s as any).subscription?.status === "active" ??
-    false
+  // Guest and passenger accounts use the passenger-facing dashboard.
+  const isPassenger =
+    userState.isGuest ||
+    [...actorTypes].every(
+      (type) => type === ROLES.PASSENGER || type === ROLES.GUEST,
+    )
 
-  // ─── Onboarding ──────────────────
-  const onboardingComplete = url.searchParams.get("onboarding") === "complete"
-  const requestedRole = url.searchParams.get("role") ?? null
-
-  // ─── Single clear destination → redirect ──────────────────
-  if (
-    actorTypes.size === 0 ||
-    (actorTypes.size === 1 && actorTypes.has(ROLES.PASSENGER))
-  ) {
+  if (isPassenger) {
     return {
+      userState,
+      activeContext,
       destinations: [],
       reason,
       isPassenger: true,
-      pendingRequests,
-      hasActiveSubscription,
+      hasPaidPlan,
       onboardingComplete,
       requestedRole,
     }
   }
 
-  if (actorTypes.size === 1 && actorTypes.has(ROLES.ADMIN)) {
-    redirect(303, "/admin/dashboard")
+  // Platform administrators.
+  if (
+    actorTypes.has(ROLES.ADMIN) ||
+    actorTypes.has(ROLES.SUPER_ADMIN)
+  ) {
+    const nonAdminActors = [...actorTypes].filter(
+      (type) =>
+        type !== ROLES.ADMIN && type !== ROLES.SUPER_ADMIN,
+    )
+
+    if (nonAdminActors.length === 0) {
+      redirect(303, "/admin/dashboard")
+    }
   }
 
+  // Vehicle crew-only accounts.
+  const crewRoles = [ROLES.DRIVER, ROLES.CONDUCTOR]
+
+  const hasCrewRole = crewRoles.some((role) => actorTypes.has(role))
+
   const hasOnlyCrew =
-    [...actorTypes].every((t) =>
-      [ROLES.DRIVER, ROLES.CONDUCTOR, ROLES.PASSENGER].includes(t as any),
-    ) &&
-    (actorTypes.has(ROLES.DRIVER) || actorTypes.has(ROLES.CONDUCTOR))
+    hasCrewRole &&
+    [...actorTypes].every(
+      (type) =>
+        crewRoles.includes(type as (typeof crewRoles)[number]) ||
+        type === ROLES.PASSENGER,
+    )
+
   if (hasOnlyCrew) {
     redirect(303, "/crew/dashboard")
   }
 
-  const orgRoles = [ROLES.ORGANIZATION, ROLES.STAGE_OPERATOR, ROLES.OWNER]
-  const hasOrgRole = orgRoles.some((r) => actorTypes.has(r))
+  // Organization-capable roles.
+  const orgRoles = [
+    ROLES.ORGANIZATION,
+    ROLES.STAGE_OPERATOR,
+    ROLES.OWNER,
+    ROLES.COMPANY_OWNER,
+    ROLES.ORG_CHAIR,
+    ROLES.GENERAL_MANAGER,
+    ROLES.FLEET_MANAGER,
+    ROLES.OPERATIONS_MANAGER,
+    ROLES.BRANCH_MANAGER,
+    ROLES.SECRETARY,
+    ROLES.ACCOUNTANT,
+    ROLES.ACCOUNTS_CLERK,
+    ROLES.AUDITOR,
+    ROLES.COMPLIANCE_OFFICER,
+    ROLES.ROUTE_SUPERVISOR,
+    ROLES.DISPATCHER,
+    ROLES.MECHANIC,
+    ROLES.FIELD_ATTENDANT,
+    ROLES.DATA_CLERK,
+    ROLES.VEHICLE_OWNER,
+  ]
+
+  const hasOrgRole = orgRoles.some((role) => actorTypes.has(role))
+
   if (hasOrgRole && orgIds.length === 1) {
     redirect(303, `/org/${orgIds[0]}/dashboard`)
   }
 
-  // ─── Multiple destinations → show selector ────────────────
   const destinations: Array<{
     label: string
     href: string
@@ -94,7 +126,10 @@ export const load: PageLoad = async ({ parent, url }) => {
     description: string
   }> = []
 
-  if (actorTypes.has(ROLES.ADMIN)) {
+  if (
+    actorTypes.has(ROLES.ADMIN) ||
+    actorTypes.has(ROLES.SUPER_ADMIN)
+  ) {
     destinations.push({
       label: "Admin Panel",
       href: "/admin/dashboard",
@@ -103,7 +138,10 @@ export const load: PageLoad = async ({ parent, url }) => {
     })
   }
 
-  if (actorTypes.has(ROLES.REGULATOR) || actorTypes.has(ROLES.PLANNER)) {
+  if (
+    actorTypes.has(ROLES.REGULATOR) ||
+    actorTypes.has(ROLES.PLANNER)
+  ) {
     destinations.push({
       label: "Analytics",
       href: "/analytics",
@@ -112,8 +150,8 @@ export const load: PageLoad = async ({ parent, url }) => {
     })
   }
 
-  if (hasOrgRole && orgIds.length > 1) {
-    for (const membership of s.orgMemberships) {
+  if (hasOrgRole) {
+    for (const membership of orgMemberships) {
       destinations.push({
         label: membership.org_name,
         href: `/org/${membership.organization_id}/dashboard`,
@@ -121,17 +159,9 @@ export const load: PageLoad = async ({ parent, url }) => {
         description: `${membership.role} — ${membership.org_name}`,
       })
     }
-  } else if (hasOrgRole && orgIds.length === 1) {
-    const org = s.orgMemberships[0]
-    destinations.push({
-      label: org?.org_name ?? "Organization",
-      href: `/org/${orgIds[0]}/dashboard`,
-      icon: "🏢",
-      description: "Organization management",
-    })
   }
 
-  if (actorTypes.has(ROLES.DRIVER) || actorTypes.has(ROLES.CONDUCTOR)) {
+  if (hasCrewRole) {
     destinations.push({
       label: "Crew Dashboard",
       href: "/crew/dashboard",
@@ -141,10 +171,12 @@ export const load: PageLoad = async ({ parent, url }) => {
   }
 
   return {
+    userState,
+    activeContext,
     destinations,
     reason,
-    pendingRequests,
-    hasActiveSubscription,
+    isPassenger: false,
+    hasPaidPlan,
     onboardingComplete,
     requestedRole,
   }
