@@ -31,6 +31,8 @@ import { profileCreateSchema } from "$lib/security/onboarding.schema"
 import { intentToDashboard } from "$lib/features/onboarding/intents"
 import { withProfileContext } from "$lib/server/pg"
 import { trackOnboarding } from "$lib/server/onboarding-analytics"
+import rawSaccos from "./sacco_data.json"
+import { parseSaccoDataset } from "./saccoSearch"
 
 export type { Organization }
 
@@ -114,9 +116,19 @@ export const load: PageServerLoad = async ({ locals, url, params }) => {
     profileId,
   )
 
+  const resolvedOrganizations: Organization[] =
+    organizations.length > 0
+      ? organizations
+      : parseSaccoDataset(rawSaccos).map((item, idx) => ({
+          id: `seed-${idx}`,
+          name: item.sacco_company,
+          county: "Other",
+          type: "SACCO / Company",
+        }))
+
   return {
     profile,
-    organizations,
+    organizations: resolvedOrganizations,
     linkedOrgIds,
     returnTo: url.searchParams.get("next") ?? null,
     user: { email: auth.user.email ?? "" },

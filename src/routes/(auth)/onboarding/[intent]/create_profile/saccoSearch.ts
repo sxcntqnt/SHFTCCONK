@@ -22,6 +22,17 @@ export interface SaccoSearchOptions {
   maxTokenCandidates?: number;
 }
 
+export interface SaccoRecord {
+  sacco_company: string
+  routes: string
+}
+
+interface RawSaccoDataset {
+  "First Column": Record<string, string>
+  "Last Column": Record<string, string>
+}
+
+
 interface Row<T> {
   item: T;
   lower: string;
@@ -36,6 +47,34 @@ const MIN_TOKEN_SIM = 0.6;
 const PREFIX_SIM = 0.85;
 const COMPACT_SUBSTRING_SCORE = 0.95;
 const COMPACT_MIN_LENGTH = 3;
+
+
+export function parseSaccoDataset(raw: unknown): SaccoRecord[] {
+  const data = raw as RawSaccoDataset | undefined
+  const firstCol = data?.["First Column"]
+  const lastCol = data?.["Last Column"]
+  if (!firstCol || !lastCol) return []
+
+  const clean = (val?: string) =>
+    (val ?? "")
+      .replace(/\s*\n+\s*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+
+  const records: SaccoRecord[] = []
+
+  for (const [key, rawName] of Object.entries(firstCol)) {
+    const name = clean(rawName)
+    if (!name || name.toUpperCase() === "SACCO/COMPANY") continue
+
+    const rawRoute = clean(lastCol[key])
+    const routes = rawRoute.toUpperCase() === "ROUTE" ? "" : rawRoute
+
+    records.push({ sacco_company: name, routes })
+  }
+
+  return records
+}
 
 function tokenStarts(tokens: string[]): Set<number> {
   const out = new Set<number>();
