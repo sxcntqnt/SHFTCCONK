@@ -5,18 +5,12 @@
   import { page } from "$app/state"
   import { browser } from "$app/environment"
   import { WebsiteName } from "../../../config"
-  import {
-    sessionStore,
-    activeActor,
-    canAnyActor,
-  } from "$lib/features/auth/stores/auth"
   import { ROLES } from "$lib/features/auth/stores/roles"
   import { currentTrip } from "$lib/features/trips/userTripStore"
 
-  interface Props {
-    children?: import("svelte").Snippet
-  }
-  let { children }: Props = $props()
+  import type { LayoutProps } from "./$types"
+
+  let { data, children }: LayoutProps = $props()
 
   // Sidebar section tracking
   const adminSectionStore = writable("")
@@ -49,14 +43,22 @@
 
   let currentPath = $derived(page.url.pathname)
 
-  // ─── Session-derived data ───
-  let session = $derived($sessionStore)
-  let profile = $derived(session?.profile ?? null)
-  let actors = $derived(
-    session?.actors?.filter((a: any) => a.status === "active") ?? [],
+  // ─── Server-resolved identity and active context ───
+  let profile = $derived(data.userState?.profile ?? null)
+
+  let currentActor = $derived(
+    data.userState?.actors.find(
+      (actor) =>
+        actor.id === data.activeContext?.actorId &&
+        actor.status === "active",
+    ) ?? null,
   )
-  let currentActor = $derived($activeActor)
-  let actorType = $derived(currentActor?.type ?? actors[0]?.type ?? null)
+
+  let actorType = $derived(currentActor?.type ?? null)
+
+  let activePermissions = $derived(
+    data.activeContext?.permissions ?? [],
+  )
 
   // Avatar helpers
   function avatarUrl(): string | null {
@@ -178,7 +180,7 @@
       href: "/app/track",
       label: "Track",
       icon: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>`,
-      permission: "track.view",
+      permission: "track.live",
     },
     {
       id: "subscribe",
@@ -194,18 +196,14 @@
     },
   ]
 
-  // Filter nav items by permission
+  // Filter navigation using only the active actor's permissions.
   let navItems = $derived(
     allNavItems.filter((item) => {
       if (!item.permission) return true
-      // Check if any actor can perform this action
-      try {
-        return canAnyActor(item.permission)
-      } catch {
-        return true
-      }
+      return activePermissions.includes(item.permission)
     }),
   )
+  
 
   function isActive(item: { id: string; href: string }): boolean {
     if (adminSection) return adminSection === item.id
