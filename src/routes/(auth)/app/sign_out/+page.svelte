@@ -42,7 +42,7 @@
 <form
   bind:this={formElement}
   method="POST"
-  action="?/default"
+  action="?/logout"
 >
   <input
     type="hidden"

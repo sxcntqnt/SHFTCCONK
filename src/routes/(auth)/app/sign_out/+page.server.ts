@@ -15,7 +15,7 @@ export const load: PageServerLoad = ({ locals }) => {
 }
 
 export const actions: Actions = {
-  default: async ({ cookies }) => {
+  logout: async ({ cookies }) => {
     const accessToken = cookies.get("access_token")
 
     if (!accessToken) {
@@ -26,30 +26,16 @@ export const actions: Actions = {
     try {
       const result = await logout(accessToken)
 
-      // Expire the Go auth service's refresh cookie.
       forwardAuthServiceCookie(cookies, result.setCookie)
-
-      // Expire the application's access token.
       clearAccessTokenCookie(cookies)
-
-      throw redirect(303, "/")
     } catch (error) {
-      // SvelteKit redirects are thrown responses, not ordinary errors.
-      if (
-        error &&
-        typeof error === "object" &&
-        "status" in error &&
-        error.status === 303
-      ) {
-        throw error
-      }
-
       console.error("[sign_out] Logout failed:", error)
 
       return fail(502, {
         message: "We couldn't sign you out. Please try again.",
       })
     }
+
+    throw redirect(303, "/")
   },
 }
-
