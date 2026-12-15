@@ -91,85 +91,33 @@
   <title>Home — Matatu Pulse</title>
 </svelte:head>
 
-<!-- ═══ Verification & Subscription Status Banner ═══ -->
-{#if showVerificationBanner}
-  <div class="status-banner-row">
-    <!-- Verification badge -->
-    <div
-      class="status-badge {isVerified
-        ? 'badge-verified'
-        : hasPendingRequest
-          ? 'badge-pending'
-          : 'badge-unverified'}"
+<!-- ═══ Verification ═══ -->
+<!-- Verification badge -->
+<div class="status-badge badge-verified">
+  <div class="badge-icon">
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
     >
-      <div class="badge-icon">
-        {#if isVerified}
-          <!-- Green checkmark -->
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline
-              points="22 4 12 14.01 9 11.01"
-            />
-          </svg>
-        {:else if hasPendingRequest}
-          <!-- Clock -->
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-            ><circle cx="12" cy="12" r="10" /><polyline
-              points="12 6 12 12 16 14"
-            /></svg
-          >
-        {:else}
-          <!-- Shield -->
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-            ><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg
-          >
-        {/if}
-      </div>
-      <div class="badge-text">
-        {#if isVerified}
-          <span class="badge-title">Verified Actor</span>
-          <span class="badge-sub"
-            >Your identity is confirmed — {currentActor?.type?.replace(
-              /_/g,
-              " ",
-            ) ?? "active"}</span
-          >
-        {:else if hasPendingRequest}
-          <span class="badge-title">Verification Pending</span>
-          <span class="badge-sub"
-            >Your request is being reviewed by an org admin</span
-          >
-        {:else}
-          <span class="badge-title">Not Verified</span>
-          <span class="badge-sub"
-            >Verify your identity to unlock full features</span
-          >
-        {/if}
-      </div>
-      {#if !isVerified && !hasPendingRequest}
-        <a href="/app/settings" class="badge-action">Verify</a>
-      {/if}
-    </div>
+      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+      <polyline points="22 4 12 14.01 9 11.01" />
+    </svg>
+  </div>
+
+  <div class="badge-text">
+    <span class="badge-title">Verified Actor</span>
+    <span class="badge-sub">
+      Your identity is confirmed —
+      {currentActor?.type?.replace(/_/g, " ") ?? "active"}
+    </span>
+  </div>
+</div>
 
     <!-- Subscription badge -->
     <div class="status-badge {isPaying ? 'badge-premium' : 'badge-free'}">
@@ -217,7 +165,7 @@
         {/if}
       </div>
       {#if !isPaying}
-        <a href="/account/billing" class="badge-action badge-action-blue"
+        <a href="/billing" class="badge-action badge-action-blue"
           >Upgrade</a
         >
       {/if}
@@ -519,30 +467,6 @@
     color: #6ee7a0;
   }
 
-  /* Pending (amber) */
-  .badge-pending {
-    background: rgba(251, 191, 36, 0.06);
-    border-color: rgba(251, 191, 36, 0.18);
-  }
-  .badge-pending .badge-icon {
-    color: #fbbf24;
-  }
-  .badge-pending .badge-title {
-    color: #fcd34d;
-  }
-
-  /* Unverified (muted) */
-  .badge-unverified {
-    background: rgba(255, 255, 255, 0.02);
-    border-color: rgba(255, 255, 255, 0.06);
-  }
-  .badge-unverified .badge-icon {
-    color: var(--text-3);
-  }
-  .badge-unverified .badge-title {
-    color: var(--text-2);
-  }
-
   /* Premium (blue) */
   .badge-premium {
     background: rgba(96, 165, 250, 0.06);
@@ -579,9 +503,6 @@
   }
   .badge-verified .badge-icon {
     background: rgba(52, 211, 153, 0.1);
-  }
-  .badge-pending .badge-icon {
-    background: rgba(251, 191, 36, 0.1);
   }
   .badge-premium .badge-icon {
     background: rgba(96, 165, 250, 0.1);

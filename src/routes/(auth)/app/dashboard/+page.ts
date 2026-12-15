@@ -38,11 +38,16 @@ export const load: PageLoad = async ({ parent, url }) => {
   const hasPaidPlan = userState.hasPaidPlan
 
   // Guest and passenger accounts use the passenger-facing dashboard.
+  if (userState.isGuest) {
+    redirect(303, "/onboarding")
+  }
+
   const isPassenger =
-    userState.isGuest ||
-    [...actorTypes].every(
-      (type) => type === ROLES.PASSENGER || type === ROLES.GUEST,
-    )
+  actorTypes.has(ROLES.PASSENGER) &&
+  [...actorTypes].every(
+    (type) =>
+      type === ROLES.PASSENGER || type === ROLES.GUEST,
+  )
 
   if (isPassenger) {
     return {

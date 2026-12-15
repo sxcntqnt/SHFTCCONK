@@ -42,6 +42,7 @@ import type { Sql } from '$lib/server/pg'
 export type ProfileRow = {
   id: string
   onboarding_status: string | null
+  kyc_status: string | null
   [key: string]: unknown
 }
 
