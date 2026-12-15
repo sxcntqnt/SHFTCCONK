@@ -68,10 +68,20 @@ export interface PassengerContext {
   profile: ProfileRow
 
   /**
-   * True if actor is PASSENGER type AND has at least one org membership.
-   * The primary booking gate — false for GUEST actors.
+   * True when the user has an active PASSENGER actor and has completed
+   * KYC-backed onboarding. Independent of SACCO membership.
+   */
+  isIdentityVerified: boolean
+
+  /**
+   * Backward-compatible alias for isIdentityVerified.
    */
   isVerified: boolean
+
+  /**
+   * True when the passenger belongs to at least one organization.
+   */
+  hasSaccoMembership: boolean
 
   /**
    * True if profile.date_of_birth indicates age < 18.
@@ -180,10 +190,13 @@ export function activatePassengerContext(userState: UserState): boolean {
   const orgMemberships = extractOrgMemberships(userState, actorCtx.actorId)
   const permissions = extractPermissions(userState, actorCtx.actorId)
 
-  // ── Verified state ──────────────────────────────────────────────────────────
-  // PASSENGER type + at least one org membership = verified
-  const isVerified =
-    actor.type === ACTOR_TYPES.PASSENGER && orgMemberships.length > 0
+  // ── Identity and SACCO membership state ─────────────────────────────────────
+  // Passenger identity verification is independent of SACCO affiliation.
+  const isIdentityVerified =
+    actor.type === ACTOR_TYPES.PASSENGER && profile.onboarding_status === "ACTIVE"
+
+  const isVerified = isIdentityVerified
+  const hasSaccoMembership = orgMemberships.length > 0
 
   // ── Verified orgs ───────────────────────────────────────────────────────────
   // Cross-reference org memberships with org-level jurisdictions for this actor
@@ -207,7 +220,9 @@ export function activatePassengerContext(userState: UserState): boolean {
   setContext({
     actor,
     profile,
+    isIdentityVerified,
     isVerified,
+    hasSaccoMembership,
     isMinor,
     guardianProfileId,
     mpesaGo: userState.mpesaGo ?? null,

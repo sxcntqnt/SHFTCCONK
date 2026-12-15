@@ -16,7 +16,6 @@ export const profileCreateSchema = z.object({
   timeZone: z.string().max(100).optional().nullable().or(z.literal("")).transform((v) => (v === "" ? null : v)),
   workingHoursStart: z.string().max(50).optional().nullable().or(z.literal("")).transform((v) => (v === "" ? null : v)),
   workingHoursEnd: z.string().max(50).optional().nullable().or(z.literal("")).transform((v) => (v === "" ? null : v)),
-  orgIds: z.array(z.string()).optional().default([]),
 })
 export type ProfileCreate = z.infer<typeof profileCreateSchema>
 

@@ -3,8 +3,6 @@
 <script lang="ts">
   import { applyAction, enhance } from "$app/forms"
   import type { SubmitFunction } from "@sveltejs/kit"
-  import type { Organization } from "./+page.server"
-  import { SaccoSearch } from "./saccoSearch"
   import VehicleProgress from "$lib/components/fleet/VehicleProgress.svelte"
 
   interface Profile {
@@ -39,8 +37,6 @@
     data?: {
       user?: { email?: string }
       profile?: Profile | null
-      organizations?: Organization[]
-      linkedOrgIds?: string[]
       returnTo?: string | null
       csrfToken?: string
     }
@@ -50,12 +46,10 @@
   let { data, form }: Props = $props()
   let user = $derived(data?.user)
   let profile = $derived(data?.profile ?? null)
-  let organizations = $derived(Array.isArray(data?.organizations) ? data.organizations : [])
-  let linkedOrgIds = $derived(Array.isArray(data?.linkedOrgIds) ? data.linkedOrgIds : [])
 
   // ── Step state ──────────────────────────────────────────────────────
   let step = $state(1)
-  const TOTAL_STEPS = 3
+  const TOTAL_STEPS = 2
 
   // ── Form state ──────────────────────────────────────────────────────
   let loading = $state(false)
@@ -96,66 +90,6 @@
     timeZone = profile?.time_zone ?? "Africa/Nairobi"
   })
 
-  // ── Organisation selector ───────────────────────────────────────────
-  let selectedOrgs = $state<Set<string>>(new Set())
-  let orgSearch = $state("")
-  let orgSearchFocused = $state(false)
-
-  $effect(() => {
-    selectedOrgs = new Set(linkedOrgIds)
-  })
-
-  interface SearchableOrg {
-    org: Organization
-    sacco_company: string
-  }
-
-  let orgSearchEngine = $derived.by(() => {
-    const items: SearchableOrg[] = organizations.map((org) => ({
-      org,
-      sacco_company: [org.name, org.county ?? "", org.type ?? ""]
-        .filter(Boolean)
-        .join(" "),
-    }))
-
-    return new SaccoSearch(items)
-  })
-
-  let filteredOrgs = $derived.by(() => {
-    const q = orgSearch.trim()
-    if (!q) return organizations
-
-    const limit = Math.max(organizations.length, 50)
-    return orgSearchEngine.search(q, 0.4, limit).map((hit) => hit.item.org)
-  })
-
-  let groupedOrgs = $derived.by<[string, Organization[]][]>(() => {
-    const map = new Map<string, Organization[]>()
-    const isSearching = Boolean(orgSearch.trim())
-
-    for (const org of filteredOrgs) {
-      const key = org.county ?? "Other"
-
-      if (!map.has(key)) {
-        map.set(key, [])
-      }
-
-      map.get(key)!.push(org)
-    }
-
-    const entries = [...map.entries()]
-    // Keep SaccoSearch's relevance order during search; sort alphabetically by county when browsing
-    return isSearching ? entries : entries.sort(([a], [b]) => a.localeCompare(b))
-  })
-
-  function toggleOrg(id: string) {
-    const next = new Set(selectedOrgs)
-
-    next.has(id) ? next.delete(id) : next.add(id)
-
-    selectedOrgs = next
-  }
-
   // ── Completion progress ─────────────────────────────────────────────
   let completion = $derived(
     [
@@ -164,8 +98,7 @@
       companyName.trim(),
       startingLocations.trim() || destinations.trim(),
       preferredVehicleType.length,
-      selectedOrgs.size,
-    ].filter(Boolean).length / 6,
+    ].filter(Boolean).length / 5,
   )
 
   // ── Step validation ─────────────────────────────────────────────────
@@ -240,7 +173,6 @@
   const steps = [
     { label: "Basic Info" },
     { label: "Preferences" },
-    { label: "Organisations" },
   ]
 </script>
 
@@ -302,10 +234,6 @@
       <input type="hidden" name="csrf-token" value={data?.csrfToken ?? ""} />
 
       <input type="hidden" name="returnTo" value={data?.returnTo ?? ""} />
-
-      {#each [...selectedOrgs] as orgId}
-        <input type="hidden" name="org_ids" value={orgId} />
-      {/each}
 
       <div class="form-body">
         <!-- ── Step 1: Basic Information ─────────────────────────────── -->
@@ -561,148 +489,6 @@
           </div>
         </div>
 
-        <!-- ── Step 3: Organisations ──────────────────────────────────── -->
-        <div hidden={step !== 3}>
-          <div class="step-heading">
-            <span class="step-badge">Step 3</span>
-            <h2 class="step-title">Organisations</h2>
-            <p class="step-desc">
-              Link yourself to one or more transport organisations.
-            </p>
-          </div>
-
-          {#if organizations.length === 0}
-            <div class="org-empty">No organisations found.</div>
-          {:else}
-            <div
-              class="org-search-wrap"
-              class:focused={orgSearchFocused}
-              class:has-value={Boolean(orgSearch)}
-            >
-              <span class="org-search-icon" aria-hidden="true">
-                <svg
-                  width="15"
-                  height="15"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <circle cx="11" cy="11" r="8" />
-                  <path d="m21 21-4.3-4.3" />
-                </svg>
-              </span>
-
-              <input
-                type="search"
-                placeholder="Search by name, county, or type…"
-                class="org-search"
-                aria-label="Search organisations by name, county, or type"
-                bind:value={orgSearch}
-                onfocus={() => (orgSearchFocused = true)}
-                onblur={() => (orgSearchFocused = false)}
-              />
-
-              {#if orgSearch}
-                <button
-                  type="button"
-                  class="org-clear"
-                  onclick={() => (orgSearch = "")}
-                  aria-label="Clear organisation search"
-                >
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.5"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path d="M18 6 6 18" />
-                    <path d="m6 6 12 12" />
-                  </svg>
-                </button>
-              {/if}
-            </div>
-
-            {#if orgSearch.trim()}
-              <div class="org-match-count">
-                {filteredOrgs.length}
-                {filteredOrgs.length === 1 ? "match" : "matches"}
-              </div>
-            {/if}
-
-            {#if selectedOrgs.size > 0}
-              <div class="selected-pill">
-                <span class="selected-dot"></span>
-
-                {selectedOrgs.size}
-                organisation{selectedOrgs.size !== 1 ? "s" : ""}
-                selected
-
-                <button
-                  type="button"
-                  class="clear-all"
-                  onclick={() => (selectedOrgs = new Set())}
-                >
-                  Clear all
-                </button>
-              </div>
-            {/if}
-
-            <div class="org-list">
-              {#each groupedOrgs as [county, orgs]}
-                <div class="org-group">
-                  <div class="org-group-label">{county}</div>
-
-                  {#each orgs as org}
-                    {@const checked = selectedOrgs.has(org.id)}
-
-                    <button
-                      type="button"
-                      class="org-row {checked ? 'selected' : ''}"
-                      onclick={() => toggleOrg(org.id)}
-                    >
-                      <div class="org-check {checked ? 'checked' : ''}">
-                        {#if checked}
-                          <svg
-                            width="10"
-                            height="10"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="3"
-                          >
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
-                        {/if}
-                      </div>
-
-                      <div class="org-info">
-                        <div class="org-name">{org.name}</div>
-
-                        {#if org.type}
-                          <div class="org-type">{org.type}</div>
-                        {/if}
-                      </div>
-                    </button>
-                  {/each}
-                </div>
-              {/each}
-
-              {#if filteredOrgs.length === 0}
-                <div class="org-empty">
-                  No results for "{orgSearch}"
-                </div>
-              {/if}
-            </div>
-          {/if}
-        </div>
-
         <!-- ── Error banner ──────────────────────────────────────────── -->
         {#if form?.errorMessage}
           <div class="error-banner">
@@ -858,17 +644,6 @@
       rgba(0, 176, 155, 0.35),
       transparent
     );
-  }
-  .logo-mark {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-    background: linear-gradient(135deg, var(--teal), #005c52);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin: 0 auto 14px;
-    box-shadow: 0 4px 14px rgba(0, 176, 155, 0.3);
   }
   .title {
     font-family: var(--font-display);
@@ -1108,201 +883,6 @@
     font-size: 0.78rem;
     color: var(--text-3);
     flex-shrink: 0;
-  }
-
-  /* ── Org selector & search ── */
-  .org-search-wrap {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 9px 12px;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 10px;
-    margin-bottom: 8px;
-    transition:
-      border-color 0.15s,
-      background 0.15s,
-      box-shadow 0.15s;
-  }
-  .org-search-wrap.focused {
-    border-color: rgba(0, 176, 155, 0.45);
-    background: rgba(255, 255, 255, 0.05);
-    box-shadow: 0 0 0 3px rgba(0, 176, 155, 0.08);
-  }
-  .org-search-wrap.has-value {
-    background: rgba(255, 255, 255, 0.05);
-  }
-  .org-search-icon {
-    display: flex;
-    align-items: center;
-    color: var(--text-3);
-    opacity: 0.65;
-    flex-shrink: 0;
-    transition: color 0.15s, opacity 0.15s;
-  }
-  .org-search-wrap.focused .org-search-icon {
-    color: var(--teal);
-    opacity: 1;
-  }
-  .org-search {
-    flex: 1;
-    min-width: 0;
-    background: none;
-    border: none;
-    outline: none;
-    font-family: var(--font-body);
-    font-size: 0.82rem;
-    color: var(--text-1);
-  }
-  .org-search::placeholder {
-    color: var(--text-3);
-    opacity: 0.6;
-  }
-  .org-clear {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.07);
-    border: none;
-    color: var(--text-2);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background 0.15s, color 0.15s;
-  }
-  .org-clear:hover {
-    background: rgba(255, 255, 255, 0.14);
-    color: var(--text-1);
-  }
-  .org-match-count {
-    font-size: 0.64rem;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--text-3);
-    margin-bottom: 8px;
-  }
-
-
-  .selected-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    background: rgba(0, 176, 155, 0.09);
-    border: 1px solid rgba(0, 176, 155, 0.2);
-    border-radius: 100px;
-    font-size: 0.66rem;
-    font-weight: 700;
-    color: var(--teal);
-    margin-bottom: 8px;
-  }
-  .selected-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--teal);
-  }
-  .clear-all {
-    background: none;
-    border: none;
-    font-family: var(--font-body);
-    font-size: 0.62rem;
-    font-weight: 700;
-    color: var(--text-3);
-    cursor: pointer;
-    margin-left: 4px;
-    padding: 0;
-    text-decoration: underline;
-    opacity: 0.7;
-    transition: opacity 0.15s;
-  }
-  .clear-all:hover {
-    opacity: 1;
-  }
-  .org-list {
-    max-height: 260px;
-    overflow-y: auto;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 12px;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
-  }
-  .org-group-label {
-    padding: 8px 13px 4px;
-    font-size: 0.58rem;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--text-3);
-    background: rgba(255, 255, 255, 0.02);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    position: sticky;
-    top: 0;
-    z-index: 1;
-  }
-  .org-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    padding: 10px 13px;
-    background: none;
-    border: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-    cursor: pointer;
-    text-align: left;
-    font-family: var(--font-body);
-    transition: background 0.12s;
-  }
-  .org-row:last-child {
-    border-bottom: none;
-  }
-  .org-row:hover {
-    background: rgba(255, 255, 255, 0.04);
-  }
-  .org-row.selected {
-    background: rgba(0, 176, 155, 0.06);
-  }
-  .org-check {
-    width: 16px;
-    height: 16px;
-    border-radius: 5px;
-    border: 1.5px solid rgba(255, 255, 255, 0.2);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    transition: all 0.12s;
-  }
-  .org-check.checked {
-    background: var(--teal);
-    border-color: var(--teal);
-    color: #fff;
-  }
-  .org-info {
-    flex: 1;
-    min-width: 0;
-  }
-  .org-name {
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--text-1);
-  }
-  .org-type {
-    font-size: 0.62rem;
-    color: var(--text-3);
-    margin-top: 1px;
-    text-transform: capitalize;
-  }
-  .org-empty {
-    padding: 20px;
-    text-align: center;
-    font-size: 0.78rem;
-    color: var(--text-3);
   }
 
   /* ── Navigation row ── */

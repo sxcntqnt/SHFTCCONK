@@ -24,19 +24,14 @@ import {
   loadProfileFormData,
   saveProfile,
   _hasFullProfile,
-  type Organization,
 } from "$lib/features/profile/profile.service"
 
 import { profileCreateSchema } from "$lib/security/onboarding.schema"
 import { intentToDashboard } from "$lib/features/onboarding/intents"
 import { withProfileContext } from "$lib/server/pg"
 import { trackOnboarding } from "$lib/server/onboarding-analytics"
-import rawSaccos from "./sacco_data.json"
-import { parseSaccoDataset } from "./saccoSearch"
 
-export type { Organization }
-
-const STEP_NAMES = ["basic_info", "preferences", "organisations"] as const
+const STEP_NAMES = ["basic_info", "preferences"] as const
 
 // Same-site path with rebootstrap=1 set, or null when the input is not a safe local path.
 function withRebootstrap(raw: string, base: string): string | null {
@@ -112,24 +107,13 @@ export const load: PageServerLoad = async ({ locals, url, params }) => {
     )
   }
 
-  const { profile, organizations, linkedOrgIds } = await loadProfileFormData(
+  const { profile } = await loadProfileFormData(
     profileId,
   )
 
-  const resolvedOrganizations: Organization[] =
-    organizations.length > 0
-      ? organizations
-      : parseSaccoDataset(rawSaccos).map((item, idx) => ({
-          id: `seed-${idx}`,
-          name: item.sacco_company,
-          county: "Other",
-          type: "SACCO / Company",
-        }))
 
   return {
     profile,
-    organizations: resolvedOrganizations,
-    linkedOrgIds,
     returnTo: url.searchParams.get("next") ?? null,
     user: { email: auth.user.email ?? "" },
   }
@@ -173,7 +157,6 @@ export const actions: Actions = {
         (formData.get("workingHoursStart") as string | null)?.trim() ?? "",
       workingHoursEnd:
         (formData.get("workingHoursEnd") as string | null)?.trim() ?? "",
-      orgIds: formData.getAll("org_ids") as string[],
     }
 
     // Validate submitted profile data before attempting persistence.
@@ -213,11 +196,11 @@ export const actions: Actions = {
       })
     }
 
-    // Track successful completion of step 3 after persistence.
+    // Track successful completion of the final profile step.
     trackOnboarding(auth.user.id, "onboarding_step_completed", {
       intent: params.intent,
-      step: 3,
-      step_name: STEP_NAMES[2],
+      step: 2,
+      step_name: STEP_NAMES[1],
       total_steps: STEP_NAMES.length,
     })
 

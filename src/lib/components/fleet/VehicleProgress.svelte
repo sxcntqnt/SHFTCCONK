@@ -3,12 +3,16 @@
   Side-profile nganya matatu (truck-chassis bus, blunt upright nose, tall
   windows). The front faces left and the fill travels in from the rear. One spring drives everything: the soft edge of a sweep mask slides
   across a blurred gradient fill and a glowing copy of the outline.
+
+  Reward: when progress climbs to 100% during the session, the bus does a
+  U-turn (180° about its vertical axis) with a small hop and a haptic tap.
+  Mounting already at 100% plays nothing.
 -->
 <script lang="ts">
-  import { Spring } from "svelte/motion"
+  import { Spring, Tween } from "svelte/motion"
   import { MediaQuery } from "svelte/reactivity"
   import { fly } from "svelte/transition"
-  import { cubicOut } from "svelte/easing"
+  import { cubicOut, backOut } from "svelte/easing"
 
   let { progress }: { progress: number } = $props()
 
@@ -42,6 +46,35 @@
   const pct = $derived(Math.round(Math.min(1, Math.max(0, fill.current)) * 100))
   const label = $derived(stageFor(pct))
 
+  // U-turn reward. 0 = facing front (left), 180 = turned around.
+  const turn = new Tween(0, { duration: 900, easing: backOut })
+
+  // `armed` flips once we've seen progress below 100, so mounting at 100 never
+  // celebrates. `turned` stops the reward from re-firing while we stay at 100.
+  let armed = false
+  let turned = false
+
+  $effect(() => {
+    if (target < 1) armed = true
+
+    // Wait for the fill sweep to finish before turning.
+    const done = target >= 1 && pct === 100
+
+    if (done && armed && !turned) {
+      turned = true
+      turn.set(180, { duration: reduced.current ? 0 : 900 })
+      if (!reduced.current) navigator.vibrate?.(30)
+    } else if (!done && turned) {
+      // Dropped back below 100: swing home quickly.
+      turned = false
+      turn.set(0, { duration: reduced.current ? 0 : 350 })
+    }
+  })
+
+  // Little hop that peaks mid-turn. Clamped so backOut's overshoot past 180°
+  // doesn't push the bus below its baseline.
+  const lift = $derived(-Math.max(0, Math.sin((turn.current * Math.PI) / 180)) * 6)
+
   // Side profile, front on the left. Wheel centres are (118, 118) and (268, 118).
   const BODY =
     "M40 118 L40 104 Q40 98 46 96 L46 66 L52 62 L62 22 Q62 18 67 18 L338 20 Q352 20 352 34 " +
@@ -57,7 +90,11 @@
   aria-valuenow={Math.round(target * 100)}
   aria-valuetext={stageFor(Math.round(target * 100))}
 >
-  <svg viewBox="12 4 372 152" aria-hidden="true">
+  <svg
+    viewBox="12 4 372 152"
+    aria-hidden="true"
+    style="transform: translateY({lift}px) perspective(700px) rotateY({turn.current}deg)"
+  >
     <defs>
       <!-- Outline shared by the dim layer and the lit layer. -->
       <g id="vp-lines">
@@ -143,13 +180,14 @@
     width: 100%;
     max-width: 340px;
     margin-inline: auto;
-
   }
   svg {
     display: block;
     width: 100%;
     height: auto;
     overflow: visible;
+    transform-origin: 50% 60%;
+    will-change: transform;
   }
   .dim,
   .lit {
