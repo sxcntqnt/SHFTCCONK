@@ -1,26 +1,53 @@
+
 <script lang="ts">
-  import { goto } from "$app/navigation"
   import { onMount } from "svelte"
   import posthog from "posthog-js"
 
-  let { data } = $props()
+  let { data, form } = $props()
 
-  let message = $state("Signing out....")
+  let formElement: HTMLFormElement
 
-  // on mount, sign out
+  let message = $derived(
+    form?.message ?? "Signing out..."
+  )
+
   onMount(() => {
-    // Capture sign-out event before resetting PostHog identity
+    if (form?.message) return
+
     posthog.capture("user_signed_out")
     posthog.reset()
 
-    data.supabase.auth.signOut().then(({ error }: { error: any }) => {
-      if (error) {
-        message = "There was an issue signing out."
-      } else {
-        goto("/")
-      }
-    })
+    formElement?.requestSubmit()
   })
 </script>
 
-<h1 class="text-2xl font-bold m-6 mx-auto my-auto">{message}</h1>
+<div class="flex min-h-[50vh] items-center justify-center">
+  <div class="text-center">
+    <h1 class="text-2xl font-bold">
+      {message}
+    </h1>
+
+    {#if form?.message}
+      <button
+        type="button"
+        class="mt-4 rounded-lg px-4 py-2"
+        onclick={() => formElement?.requestSubmit()}
+      >
+        Try again
+      </button>
+    {/if}
+  </div>
+</div>
+
+<form
+  bind:this={formElement}
+  method="POST"
+  action="?/default"
+>
+  <input
+    type="hidden"
+    name="csrf-token"
+    value={data.csrfToken ?? ""}
+  />
+</form>
+

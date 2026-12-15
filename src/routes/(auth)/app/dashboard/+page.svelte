@@ -27,7 +27,6 @@
   const userState = $derived(data.userState)
   const activeContext = $derived(data.activeContext)
 
-  const profile = $derived(userState.profile)
 
   const actors = $derived(
     userState.actors.filter(
@@ -40,8 +39,6 @@
       (actor: any) => actor.id === activeContext?.actorId,
     ) ?? null,
   )
-
-  const isVerified = $derived(userState.isVerified)
 
   const isPaying = $derived(userState.hasPaidPlan)
 
@@ -91,39 +88,40 @@
   <title>Home — Matatu Pulse</title>
 </svelte:head>
 
-<!-- ═══ Verification ═══ -->
-<!-- Verification badge -->
-<div class="status-badge badge-verified">
-  <div class="badge-icon">
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2.5"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    >
-      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-      <polyline points="22 4 12 14.01 9 11.01" />
-    </svg>
-  </div>
+<!-- ═══ Verification & Subscription Status Banner ═══ -->
+{#if showVerificationBanner}
+  <div class="status-banner-row">
+    <!-- Verification badge -->
+    <div class="status-badge badge-verified">
+      <div class="badge-icon">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+          <polyline points="22 4 12 14.01 9 11.01" />
+        </svg>
+      </div>
 
-  <div class="badge-text">
-    <span class="badge-title">Verified Actor</span>
-    <span class="badge-sub">
-      Your identity is confirmed —
-      {currentActor?.type?.replace(/_/g, " ") ?? "active"}
-    </span>
-  </div>
-</div>
+      <div class="badge-text">
+        <span class="badge-title">Verified Actor</span>
+        <span class="badge-sub">
+          Your identity is confirmed —
+          {currentActor?.type?.replace(/_/g, " ") ?? "active"}
+        </span>
+      </div>
+    </div>
 
     <!-- Subscription badge -->
     <div class="status-badge {isPaying ? 'badge-premium' : 'badge-free'}">
       <div class="badge-icon">
         {#if isPaying}
-          <!-- Blue checkmark -->
           <svg
             width="16"
             height="16"
@@ -134,9 +132,8 @@
             stroke-linecap="round"
             stroke-linejoin="round"
           >
-            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline
-              points="22 4 12 14.01 9 11.01"
-            />
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+            <polyline points="22 4 12 14.01 9 11.01" />
           </svg>
         {:else}
           <svg
@@ -146,15 +143,13 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2.5"
-            ><rect x="1" y="4" width="22" height="16" rx="2" ry="2" /><line
-              x1="1"
-              y1="10"
-              x2="23"
-              y2="10"
-            /></svg
           >
+            <rect x="1" y="4" width="22" height="16" rx="2" ry="2" />
+            <line x1="1" y1="10" x2="23" y2="10" />
+          </svg>
         {/if}
       </div>
+
       <div class="badge-text">
         {#if isPaying}
           <span class="badge-title">Premium</span>
@@ -164,13 +159,15 @@
           <span class="badge-sub">Upgrade for premium features</span>
         {/if}
       </div>
+
       {#if !isPaying}
-        <a href="/billing" class="badge-action badge-action-blue"
-          >Upgrade</a
-        >
+        <a href="/billing" class="badge-action badge-action-blue">
+          Upgrade
+        </a>
       {/if}
     </div>
 
+    <!-- Dismiss button -->
     <button
       class="banner-dismiss-sm"
       onclick={() => (showVerificationBanner = false)}
@@ -183,17 +180,13 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2.5"
-        ><line x1="18" y1="6" x2="6" y2="18" /><line
-          x1="6"
-          y1="6"
-          x2="18"
-          y2="18"
-        /></svg
       >
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </svg>
     </button>
   </div>
 {/if}
-
 <!-- ═══ Post-onboarding banner ═══ -->
 {#if showOnboardingBanner}
   <div class="onboarding-banner">
