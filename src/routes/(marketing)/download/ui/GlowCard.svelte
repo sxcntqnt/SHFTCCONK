@@ -1,168 +1,73 @@
 <script lang="ts">
-
-    export let padding = "2rem";
-    export let hoverLift = true;
-    export let highlight = false;
-
+    /*
+     * Shared card for the download page. Hover, press and the dimming of
+     * sibling cards come from src/lib/styles/card.css, the same behavior the
+     * blog cards use. Put class="mp-dim" on the grid to dim the other cards.
+     */
+    let {
+        padding = "2rem",
+        hoverLift = true,
+        highlight = false,
+        children
+    }: {
+        padding?: string;
+        hoverLift?: boolean;
+        highlight?: boolean;
+        children?: import("svelte").Snippet;
+    } = $props();
 </script>
 
+<!-- Named glow-card, not card: DaisyUI's .card would restyle it. -->
 <div
-
-    class="card"
+    class="mp-card glow-card"
+    class:mp-lift={hoverLift}
     class:highlight
-
-    style="--padding:{padding}; --lift:{hoverLift ? '-8px' : '0px'}"
-
+    style="--padding:{padding}"
 >
-
     <div class="ambient"></div>
-
-    <slot />
-
+    {@render children?.()}
 </div>
 
 <style>
-
-.card{
-
-    position:relative;
-
-    overflow:hidden;
-
+.glow-card{
     padding:var(--padding);
+    overflow:hidden;
+    height:100%;
+}
 
-    border-radius:30px;
-
+.glow-card.highlight{
+    border-color:rgba(242,101,34,.3);
     background:
-
         linear-gradient(
-
             180deg,
-
-            rgba(255,255,255,.06),
-
+            rgba(242,101,34,.1),
             rgba(255,255,255,.025)
-
         );
-
-    border:
-
-        1px solid rgba(255,255,255,.08);
-
-    backdrop-filter:
-
-        blur(24px);
-
-    transition:
-
-        transform .45s cubic-bezier(.22,1,.36,1),
-
-        border-color .45s,
-
-        box-shadow .45s;
-
 }
 
-.card.highlight{
-
-    box-shadow:inset 0 0 0 1px rgba(242,101,34,.3);
-
+.glow-card.highlight:hover{
+    border-color:rgba(242,101,34,.55);
 }
 
-.card:hover{
-
-    transform:
-
-        translateY(var(--lift));
-
-    border-color:
-
-        rgba(242,101,34,.35);
-
-    box-shadow:
-
-        0 25px 70px rgba(0,0,0,.45);
-
-}
-
-.card.highlight:hover{
-
-    box-shadow:
-
-        0 25px 70px rgba(0,0,0,.45),
-
-        inset 0 0 0 1px rgba(242,101,34,.45);
-
-}
-
+/* A soft glow in the corner that fades in under the pointer */
 .ambient{
-
     position:absolute;
-
-    right:-140px;
-
-    top:-140px;
-
-    width:340px;
-
-    height:340px;
-
-    border-radius:50%;
-
-    background:
-
-        radial-gradient(
-
-            circle,
-
-            rgba(242,101,34,.18),
-
-            transparent 70%
-
-        );
-
+    width:20rem;
+    height:20rem;
+    right:-7.5rem;
+    top:-7.5rem;
+    background:radial-gradient(circle, rgba(242,101,34,.18), transparent 70%);
     opacity:0;
-
-    transition:.45s;
-
+    pointer-events:none;
+    transition:opacity 200ms ease-out;
 }
 
-.card:hover .ambient{
-
+.glow-card:hover .ambient{
     opacity:1;
-
 }
 
-.card::after{
-
-    content:"";
-
-    position:absolute;
-
-    inset:0;
-
-    background:
-
-        linear-gradient(
-
-            135deg,
-
-            rgba(255,255,255,.08),
-
-            transparent 40%
-
-        );
-
-    opacity:0;
-
-    transition:.45s;
-
+.glow-card > :global(*:not(.ambient)){
+    position:relative;
+    z-index:1;
 }
-
-.card:hover::after{
-
-    opacity:1;
-
-}
-
 </style>

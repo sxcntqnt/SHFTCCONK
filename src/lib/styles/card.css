@@ -1,0 +1,54 @@
+/*
+ * Shared card behavior. Matches the blog cards: 20px corners, a 3px lift that
+ * settles with ease-out, 0.98 on press, and siblings that step back when one
+ * card is pointed at. Names only the properties that change.
+ *
+ * Opt in with class="mp-card". Add mp-lift to lift on hover, and put mp-dim on
+ * the grid to dim the other cards.
+ */
+.mp-card {
+  --mp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  border-radius: 1.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.06),
+    rgba(255, 255, 255, 0.025)
+  );
+  transition-property: opacity, border-color, scale;
+  transition-duration: 150ms, 200ms, 120ms;
+  transition-timing-function: ease-out, var(--mp-ease), ease-out;
+}
+.mp-card:hover,
+.mp-card:focus-within {
+  border-color: rgba(242, 101, 34, 0.35);
+}
+/* Feedback starts on press, not on release */
+.mp-card:active {
+  scale: 0.98;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mp-card {
+    transition-property: opacity, border-color, scale, translate;
+    transition-duration: 150ms, 200ms, 120ms, 200ms;
+    transition-timing-function:
+      ease-out, var(--mp-ease), ease-out, var(--mp-ease);
+  }
+  .mp-card.mp-lift:hover {
+    translate: 0 -3px;
+  }
+}
+
+/* The card you point at stays bright. Skipped on touch and for high contrast. */
+@media (hover: hover) and (prefers-contrast: no-preference) {
+  .mp-dim:has(.mp-card:hover) .mp-card:not(:hover) {
+    opacity: 0.55;
+  }
+}
+@media (prefers-contrast: more) {
+  .mp-card {
+    border-color: rgba(255, 255, 255, 0.5);
+  }
+}

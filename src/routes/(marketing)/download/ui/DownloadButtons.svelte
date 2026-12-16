@@ -1,37 +1,30 @@
 <script lang="ts">
-
 type Store = {
-
     title: string;
-
     subtitle: string;
-
     href: string;
-
     primary?: boolean;
-
 };
 
-const stores: Store[] = [
+/* "start" lines the buttons up with left-aligned copy. "center" suits a centered CTA. */
+let { align = "center" }: { align?: "start" | "center" } = $props();
 
+const stores: Store[] = [
     {
         title: "Google Play",
         subtitle: "GET IT ON",
         href: "https://play.google.com/store/apps/details?id=your.app",
         primary: true
     },
-
     {
         title: "App Store",
         subtitle: "Download on the",
         href: "https://apps.apple.com/app/your-app"
     }
-
 ];
-
 </script>
 
-<div class="buttons">
+<div class="buttons" class:start={align === "start"}>
 
     {#each stores as store}
 
@@ -42,7 +35,7 @@ const stores: Store[] = [
 
             href={store.href}
 
-            rel="external"
+            rel="external noopener noreferrer"
 
             target="_blank"
 
@@ -97,258 +90,142 @@ const stores: Store[] = [
 </div>
 
 <style>
-
-.buttons {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: 1.25rem;
-    flex-wrap: wrap;
-    width: 100%;
+.buttons{
+    --ease:cubic-bezier(.22,1,.36,1);
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    gap:1.25rem;
+    flex-wrap:wrap;
+    width:100%;
 }
 
-/* -------------------------------- */
+.buttons.start{
+    justify-content:flex-start;
+}
 
 .store{
-
     position:relative;
-
     display:flex;
-
     align-items:center;
-
     gap:1rem;
-
-    min-width:245px;
-
+    min-width:15.3rem;
     padding:1rem 1.4rem;
-
-    border-radius:22px;
-
+    border-radius:1.25rem;
     overflow:hidden;
-
     text-decoration:none;
-
     background:rgba(255,255,255,.045);
-
     border:1px solid rgba(255,255,255,.08);
-
-    backdrop-filter:blur(24px);
-
     color:white;
-
-    transition:
-
-        transform .35s cubic-bezier(.22,1,.36,1),
-
-        border-color .35s,
-
-        box-shadow .35s,
-
-        background .35s;
-
+    /* Names only what changes. Press is instant, hover eases out. */
+    transition-property:border-color,background-color,scale;
+    transition-duration:200ms,150ms,120ms;
+    transition-timing-function:var(--ease),ease-out,ease-out;
 }
 
-/* Animated top glow */
-
+/* Soft sheen that fades in on hover */
 .store::before{
-
     content:"";
-
     position:absolute;
-
     inset:0;
-
     background:
-
         linear-gradient(
-
             135deg,
-
             rgba(255,255,255,.12),
-
             transparent 45%
-
         );
-
     opacity:0;
-
-    transition:.35s;
-
+    transition:opacity 150ms ease-out;
 }
-
-/* Hover */
 
 .store:hover{
-
-    transform:
-
-        translateY(-6px)
-
-        scale(1.02);
-
-    border-color:
-
-        rgba(242,101,34,.5);
-
-    background:
-
-        rgba(255,255,255,.07);
-
-    box-shadow:
-
-        0 18px 50px rgba(0,0,0,.45);
-
+    border-color:rgba(242,101,34,.5);
+    background:rgba(255,255,255,.07);
 }
 
 .store:hover::before{
-
     opacity:1;
-
 }
 
-/* -------------------------------- */
+/* Pressed buttons scale to 0.96 */
+.store:active{
+    scale:.96;
+}
+
+@media (prefers-reduced-motion:no-preference){
+    .store{
+        transition-property:border-color,background-color,scale,translate;
+        transition-duration:200ms,150ms,120ms,200ms;
+        transition-timing-function:var(--ease),ease-out,ease-out,var(--ease);
+    }
+
+    .store:hover{
+        translate:0 -3px;
+    }
+}
 
 .primary{
-
     background:
-
         linear-gradient(
-
             180deg,
-
             #ff7c39,
-
             #f26522
-
         );
-
     border:none;
-
-    box-shadow:
-
-        0 12px 35px
-
-        rgba(242,101,34,.35);
-
+    box-shadow:0 12px 35px rgba(242,101,34,.35);
 }
-
-.primary:hover{
-
-    box-shadow:
-
-        0 22px 55px
-
-        rgba(242,101,34,.45);
-
-}
-
-/* -------------------------------- */
 
 .icon{
-
-    width:56px;
-
-    height:56px;
-
-    border-radius:18px;
-
+    width:3.5rem;
+    height:3.5rem;
+    border-radius:1.1rem;
     display:flex;
-
     align-items:center;
-
     justify-content:center;
-
     flex-shrink:0;
-
-    background:
-
-        rgba(255,255,255,.12);
-
+    background:rgba(255,255,255,.12);
 }
 
 .primary .icon{
-
-    background:
-
-        rgba(255,255,255,.22);
-
+    background:rgba(255,255,255,.22);
 }
 
 .icon svg{
-
-    width:26px;
-
-    height:26px;
-
+    width:1.6rem;
+    height:1.6rem;
 }
 
-/* -------------------------------- */
-
 .text{
-
     display:flex;
-
     flex-direction:column;
-
 }
 
 .text span{
-
     font-size:.72rem;
-
     letter-spacing:.14em;
-
     text-transform:uppercase;
-
     opacity:.75;
-
 }
 
 .text strong{
-
     font-size:1.15rem;
-
     margin-top:.15rem;
-
     font-weight:700;
-
 }
 
-/* -------------------------------- */
+@media(max-width:1024px){
+    .buttons.start{
+        justify-content:center;
+    }
+}
 
 @media(max-width:768px){
+    .buttons{
+        justify-content:center;
+    }
 
-.buttons{
-
-justify-content:center;
-
+    .store{
+        width:100%;
+    }
 }
-
-.store{
-
-width:100%;
-
-max-width:340px;
-
-}
-
-}
-
-@media(prefers-reduced-motion:reduce){
-
-.store{
-
-transition:none;
-
-}
-
-.store:hover{
-
-transform:none;
-
-}
-
-}
-
 </style>

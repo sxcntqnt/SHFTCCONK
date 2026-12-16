@@ -1,0 +1,50 @@
+/*
+ * Shared enter motion. The blog and the download page use these values so
+ * the same detail is never done two ways.
+ *
+ *  - Staged enter: opacity, 4px blur and 12px of travel over 300ms, ease-out,
+ *    100ms apart. Runs once, on first load.
+ *  - Scroll enter: the same, 400ms for larger elements, started when seen.
+ *  - Reduced motion: opacity only. No travel and no blur.
+ *
+ * The hidden state lives in the `from` keyframe, so an element whose
+ * animation never runs is still visible. Fill is `backwards`, not `both`: once
+ * the animation ends the element returns to its own styles, so no filter or
+ * transform lingers on it.
+ */
+@keyframes mp-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes mp-fade-in-up {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+    filter: blur(4px);
+  }
+}
+
+/* Staged enter. Set --i to the position in the sequence. */
+.mp-rise {
+  animation: mp-fade-in 300ms ease-out backwards;
+  animation-delay: calc(var(--i, 0) * 100ms);
+}
+
+/* Scroll enter. The `reveal` action adds mp-pre, then mp-in once seen. */
+.mp-pre {
+  animation: mp-fade-in 400ms ease-out backwards paused;
+}
+.mp-pre.mp-in {
+  animation-play-state: running;
+  animation-delay: var(--delay, 0ms);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mp-rise {
+    animation-name: mp-fade-in-up;
+  }
+  .mp-pre {
+    animation-name: mp-fade-in-up;
+  }
+}

@@ -1,88 +1,12 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { reveal } from "$lib/actions/reveal";
 
-    export let delay = 0;
-    export let distance = 40;
-
-    let element: HTMLElement;
-    let visible = false;
-
-    onMount(() => {
-        const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-
-        if (media.matches) {
-            visible = true;
-            return;
-        }
-
-        const observer = new IntersectionObserver(
-
-            ([entry]) => {
-
-                if (entry.isIntersecting) {
-
-                    visible = true;
-                    observer.disconnect();
-
-                }
-
-            },
-
-            {
-                threshold: 0.15
-            }
-
-        );
-
-        observer.observe(element);
-
-        return () => observer.disconnect();
-
-    });
+    let { children }: { children?: import("svelte").Snippet } = $props();
 </script>
 
-<section
-
-    bind:this={element}
-
-    class:visible
-
-    style="--delay:{delay}ms; --distance:{distance}px"
-
->
-
-    <slot />
-
+<!-- Scroll enter: 12px of travel, 4px blur, 400ms ease-out, once, only when the
+     section is below the fold. Reduced motion gets opacity only. Styles are in
+     src/lib/styles/motion.css. -->
+<section use:reveal>
+    {@render children?.()}
 </section>
-
-<style>
-
-section{
-
-    opacity:1;
-
-    transform:
-
-        translateY(var(--distance));
-
-    transition:
-
-        opacity .8s cubic-bezier(.22,1,.36,1),
-
-        transform .8s cubic-bezier(.22,1,.36,1);
-
-    transition-delay:
-
-        var(--delay);
-
-}
-
-.visible{
-
-    opacity:1;
-
-    transform:none;
-
-}
-
-</style>

@@ -35,47 +35,24 @@
 /* ------------------------ */
 
 .glow{
-
     position:absolute;
-
     border-radius:50%;
-
-    filter:blur(120px);
-
-    opacity:.45;
-
-    animation:drift 18s ease-in-out infinite;
-
 }
 
 .glow-left{
-
-    width:650px;
-
-    height:650px;
-
-    background:rgba(242,101,34,.28);
-
-    left:-180px;
-
-    top:-120px;
-
+    width:1000px;
+    height:1000px;
+    background:radial-gradient(circle closest-side, rgba(242,101,34,.3), transparent);
+    left:-350px;
+    top:-300px;
 }
 
 .glow-right{
-
-    width:500px;
-
-    height:500px;
-
-    background:rgba(242,101,34,.16);
-
-    right:-150px;
-
-    bottom:-100px;
-
-    animation-delay:-8s;
-
+    width:800px;
+    height:800px;
+    background:radial-gradient(circle closest-side, rgba(242,101,34,.18), transparent);
+    right:-300px;
+    bottom:-300px;
 }
 
 /* ------------------------ */
@@ -174,8 +151,6 @@
 
         180px 180px;
 
-    animation:noiseMove 25s linear infinite;
-
 }
 
 /* ------------------------ */
@@ -206,76 +181,6 @@
 /* Animations */
 /* ------------------------ */
 
-@keyframes drift{
-
-    0%{
-
-        transform:
-
-        translate(0px,0px)
-
-        scale(1);
-
-    }
-
-    25%{
-
-        transform:
-
-        translate(25px,-10px)
-
-        scale(1.05);
-
-    }
-
-    50%{
-
-        transform:
-
-        translate(0px,20px)
-
-        scale(.97);
-
-    }
-
-    75%{
-
-        transform:
-
-        translate(-20px,-10px)
-
-        scale(1.03);
-
-    }
-
-    100%{
-
-        transform:
-
-        translate(0px,0px)
-
-        scale(1);
-
-    }
-
-}
-
-@keyframes noiseMove{
-
-    from{
-
-        transform:translateY(0);
-
-    }
-
-    to{
-
-        transform:translateY(-180px);
-
-    }
-
-}
-
 /* ------------------------ */
 /* Responsive */
 /* ------------------------ */
@@ -284,17 +189,15 @@
 
 .glow-left{
 
-width:500px;
-
-height:500px;
+width:760px;
+height:760px;
 
 }
 
 .glow-right{
 
-width:380px;
-
-height:380px;
+width:600px;
+height:600px;
 
 }
 

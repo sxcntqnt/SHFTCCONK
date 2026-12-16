@@ -26,7 +26,7 @@
 
     </div>
 
-    <div class="card">
+    <div class="cta-card">
 
         <span class="eyebrow">
 
@@ -94,45 +94,24 @@
 }
 
 .glow{
-
     position:absolute;
-
     border-radius:50%;
-
-    filter:blur(100px);
-
-    animation:drift 14s ease-in-out infinite;
-
 }
 
 .glow-1{
-
-    width:520px;
-
-    height:520px;
-
-    background:rgba(242,101,34,.30);
-
-    left:-180px;
-
-    top:-140px;
-
+    width:900px;
+    height:900px;
+    background:radial-gradient(circle closest-side, rgba(242,101,34,.3), transparent);
+    left:-450px;
+    top:-400px;
 }
 
 .glow-2{
-
-    width:420px;
-
-    height:420px;
-
-    background:rgba(242,101,34,.18);
-
-    right:-120px;
-
-    bottom:-120px;
-
-    animation-delay:-7s;
-
+    width:740px;
+    height:740px;
+    background:radial-gradient(circle closest-side, rgba(242,101,34,.18), transparent);
+    right:-370px;
+    bottom:-370px;
 }
 
 .grid{
@@ -153,7 +132,7 @@
 
 }
 
-.card{
+.cta-card{
 
     position:relative;
 
@@ -167,7 +146,7 @@
 
     padding:5rem;
 
-    border-radius:36px;
+    border-radius:1.25rem;
 
     overflow:hidden;
 
@@ -185,15 +164,13 @@
 
     border:1px solid rgba(255,255,255,.08);
 
-    backdrop-filter:blur(30px);
-
     box-shadow:
 
         0 40px 120px rgba(0,0,0,.45);
 
 }
 
-.card::before{
+.cta-card::before{
 
     content:"";
 
@@ -301,39 +278,11 @@ p{
 
     font-size:.85rem;
 
-    transition:.3s;
-
-}
-
-.platforms span:hover{
-
-    border-color:rgba(242,101,34,.4);
-
-    color:white;
-
-    transform:translateY(-2px);
-
-}
-
-@keyframes drift{
-
-    0%,100%{
-
-        transform:translate(0,0) scale(1);
-
     }
-
-    50%{
-
-        transform:translate(20px,-25px) scale(1.08);
-
-    }
-
-}
 
 @media(max-width:768px){
 
-.card{
+.cta-card{
 
 padding:3rem 2rem;
 

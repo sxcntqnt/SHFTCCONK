@@ -1,11 +1,8 @@
-<script lang="ts">
-
-    import NoiseTexture from "./NoiseTexture.svelte";
-
-</script>
-
-<div class="background">
-
+<!--
+  Page backdrop. Static on purpose: soft glows, a faint grid and a vignette.
+  Nothing here animates, so it costs a phone one paint and no frames.
+-->
+<div class="background" aria-hidden="true">
     <div class="mesh mesh1"></div>
     <div class="mesh mesh2"></div>
     <div class="mesh mesh3"></div>
@@ -13,143 +10,64 @@
     <div class="road-grid"></div>
 
     <div class="vignette"></div>
-
-    <NoiseTexture />
-
 </div>
 
 <style>
-
 .background{
-
     position:fixed;
-
     inset:0;
-
     overflow:hidden;
-
     pointer-events:none;
-
     z-index:-2;
-
     background:#050505;
-
 }
 
-/* Mesh gradients */
-
+/* Glows are radial gradients, so there is no blur filter to render */
 .mesh{
-
     position:absolute;
-
     border-radius:50%;
-
-    filter:blur(140px);
-
-    opacity:.25;
-
-    animation:drift 18s ease-in-out infinite;
-
 }
 
 .mesh1{
-
-    width:700px;
-
-    height:700px;
-
-    left:-220px;
-
-    top:-180px;
-
-    background:#f26522;
-
+    width:1100px;
+    height:1100px;
+    left:-420px;
+    top:-380px;
+    background:radial-gradient(circle closest-side, rgba(242,101,34,.26), transparent);
 }
 
 .mesh2{
-
-    width:550px;
-
-    height:550px;
-
-    right:-150px;
-
-    top:35%;
-
-    background:#ff8b42;
-
-    animation-delay:-6s;
-
+    width:900px;
+    height:900px;
+    right:-330px;
+    top:calc(35% - 220px);
+    background:radial-gradient(circle closest-side, rgba(255,139,66,.2), transparent);
 }
 
 .mesh3{
-
-    width:650px;
-
-    height:650px;
-
-    bottom:-250px;
-
-    left:35%;
-
-    background:#c94d14;
-
-    animation-delay:-12s;
-
+    width:1000px;
+    height:1000px;
+    bottom:-480px;
+    left:calc(35% - 150px);
+    background:radial-gradient(circle closest-side, rgba(201,77,20,.24), transparent);
 }
-
-/* Grid */
 
 .road-grid{
-
     position:absolute;
-
     inset:0;
-
     opacity:.04;
-
     background-image:
-
         linear-gradient(rgba(255,255,255,.1) 1px, transparent 1px),
-
         linear-gradient(90deg, rgba(255,255,255,.1) 1px, transparent 1px);
-
     background-size:72px 72px;
-
 }
-
-/* Vignette */
 
 .vignette{
-
     position:absolute;
-
     inset:0;
-
     background:
-
         radial-gradient(circle,
-
         transparent 45%,
-
         rgba(0,0,0,.65));
-
 }
-
-@keyframes drift{
-
-0%,100%{
-
-transform:translate(0,0) scale(1);
-
-}
-
-50%{
-
-transform:translate(40px,-50px) scale(1.12);
-
-}
-
-}
-
 </style>

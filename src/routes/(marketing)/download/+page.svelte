@@ -42,9 +42,11 @@
 </svelte:head>
 
 <script lang="ts">
+	import "$lib/styles/motion.css";
+	import "$lib/styles/card.css";
+
 	import BackgroundEffects from "./ui/BackgroundEffects.svelte";
 	import ScrollProgress from "./ui/ScrollProgress.svelte";
-	import CursorGlow from "./ui/CursorGlow.svelte";
 
 	import Hero from "./ui/Hero.svelte";
 	import TrustStats from "./ui/TrustStats.svelte";
@@ -55,209 +57,100 @@
 	import CTA from "./ui/CTA.svelte";
 </script>
 
-<!-- Global ambient effects -->
+<!-- Tokens and page colors live on this wrapper, never on html or body, so
+     visiting this page cannot recolor any other page. -->
+<div class="download-root">
+	<ScrollProgress />
 
-<ScrollProgress /> 
+	<BackgroundEffects />
 
- <BackgroundEffects /> 
+	<main class="download-page">
+		<Hero />
 
- <CursorGlow /> 
+		<TrustStats />
 
-<main class="download-page">
+		<FeatureGrid />
 
-	<Hero />
+		<ScreenshotCarousel />
 
-	<TrustStats />
+		<PlatformGrid />
 
-	<FeatureGrid />
+		<FAQ />
 
-	<ScreenshotCarousel />
-
-
-	<PlatformGrid />
-
-	<FAQ />
-
-	<CTA />
-
-</main>
+		<CTA />
+	</main>
+</div>
 
 <style>
-
-:global(html){
-
-	/* -------------------------------- */
-	/* Design tokens — Urban Precision  */
-	/* -------------------------------- */
-
-	--ink:#050505;
-	--ink-2:#0a0a0a;
-
-	--orange:#f26522;
-	--orange-light:#ff8b42;
-	--orange-dark:#c94d14;
-
-	--text-1:#ffffff;
-	--text-2:#a3a3ab;
-	--text-3:#6b6b72;
-
-	--surface:rgba(255,255,255,.045);
-	--surface-2:rgba(255,255,255,.025);
-	--border:rgba(255,255,255,.08);
-	--border-hover:rgba(242,101,34,.4);
-
-	background:var(--ink);
-
-	scroll-behavior:smooth;
-
-}
-
-:global(body){
-
-	margin:0;
-
-	background:#050505;
-
-	color:var(--text-1);
-
-	overflow-x:hidden;
-
-}
-
-/* Selection */
-
-:global(::selection){
-
-	background:rgba(242,101,34,.35);
-
-	color:white;
-
-}
-
-/* Scrollbar */
-
-:global(::-webkit-scrollbar){
-
-	width:12px;
-
-}
-
-:global(::-webkit-scrollbar-track){
-
-	background:#070707;
-
-}
-
-:global(::-webkit-scrollbar-thumb){
-
-	background:#262626;
-
-	border-radius:999px;
-
-	border:3px solid #070707;
-
-}
-
-:global(::-webkit-scrollbar-thumb:hover){
-
-	background:var(--orange);
-
-}
-
-/* -------------------------------- */
-
-.download-page{
-
-	position:relative;
-
-	isolation:isolate;
-
-	min-height:100vh;
-
-	color:var(--text-1);
-
-	overflow:hidden;
-
-}
-
-/* Every section sits above the background */
-
-.download-page :global(section){
-
-	position:relative;
-
-	z-index:2;
-
-}
-
-/* Vertical rhythm */
-
-.download-page :global(section + section){
-
-	margin-top:clamp(3rem,5vw,6rem);
-
-}
-
-/* Container utility */
-
-.download-page :global(.container){
-
-	width:min(1280px,calc(100% - 3rem));
-
-	margin-inline:auto;
-
-}
-
-/* Typography */
-
-.download-page{
-
-	text-rendering:optimizeLegibility;
-
-	-webkit-font-smoothing:antialiased;
-
-	-moz-osx-font-smoothing:grayscale;
-
-}
-
-/* Images */
-
-.download-page :global(img:not(.fill-image)){
-    display:block;
-    max-width:100%;
-    height:auto;
-}
-
-/* Links */
-
-.download-page :global(a){
-
-	-webkit-tap-highlight-color:transparent;
-
-}
-
-/* Focus */
-
-.download-page :global(:focus-visible){
-
-	outline:2px solid var(--orange);
-
-	outline-offset:4px;
-
-	border-radius:8px;
-
-}
-
-/* Motion */
-
-@media (prefers-reduced-motion: reduce){
-
-	:global(html){
-
-		scroll-behavior:auto;
-
+	/* Design tokens, Urban Precision */
+	.download-root {
+		--ink: #050505;
+		--ink-2: #0a0a0a;
+
+		--orange: #f26522;
+		--orange-light: #ff8b42;
+		--orange-dark: #c94d14;
+
+		--text-1: #ffffff;
+		--text-2: #a3a3ab;
+		--text-3: #6b6b72;
+
+		--surface: rgba(255, 255, 255, 0.045);
+		--surface-2: rgba(255, 255, 255, 0.025);
+		--border: rgba(255, 255, 255, 0.08);
+		--border-hover: rgba(242, 101, 34, 0.4);
+
+		background: var(--ink);
+		color: var(--text-1);
+		overflow-x: clip;
 	}
 
-}
+	.download-root :global(::selection) {
+		background: rgba(242, 101, 34, 0.35);
+		color: white;
+	}
 
+	.download-page {
+		position: relative;
+		isolation: isolate;
+		min-height: 100vh;
+		color: var(--text-1);
+		overflow: hidden;
+		text-rendering: optimizeLegibility;
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+	}
+
+	/* Every section sits above the background */
+	.download-page :global(section) {
+		position: relative;
+		z-index: 2;
+	}
+
+	/* Vertical rhythm */
+	.download-page :global(section + section) {
+		margin-top: clamp(3rem, 5vw, 6rem);
+	}
+
+	/* Container utility */
+	.download-page :global(.container) {
+		width: min(1280px, calc(100% - 3rem));
+		margin-inline: auto;
+	}
+
+	.download-page :global(img:not(.fill-image)) {
+		display: block;
+		max-width: 100%;
+		height: auto;
+	}
+
+	.download-page :global(a) {
+		-webkit-tap-highlight-color: transparent;
+	}
+
+	/* Focus. The ring follows each element's own corners. */
+	.download-page :global(:focus-visible) {
+		outline: 2px solid var(--orange);
+		outline-offset: 4px;
+	}
 </style>

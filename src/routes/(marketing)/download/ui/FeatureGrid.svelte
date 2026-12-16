@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { reveal } from "$lib/actions/reveal";
 
     type Feature = {
 
@@ -77,7 +78,7 @@
 
 <section class="features">
 
-    <div class="heading">
+    <div class="heading" use:reveal>
 
         <span class="eyebrow">
 
@@ -100,11 +101,12 @@
 
     </div>
 
-    <div class="grid">
+    <div class="grid mp-dim">
 
         {#each features as feature}
 
-            <article class:large={feature.large} class="card">
+            <div class="cell" class:large={feature.large} use:reveal>
+            <article class="mp-card mp-lift feature-card">
 
                 <div class="glow"></div>
 
@@ -191,6 +193,7 @@
                 </p>
 
             </article>
+            </div>
 
         {/each}
 
@@ -264,66 +267,23 @@ h2{
 
     grid-template-columns:repeat(3,1fr);
 
-    grid-auto-rows:240px;
+    grid-auto-rows:minmax(15rem,auto);
 
 }
 
-.card{
-
-    position:relative;
-
+.feature-card{
+    --ease:cubic-bezier(.22,1,.36,1);
+    height:100%;
     overflow:hidden;
-
-    border-radius:30px;
-
     padding:2rem;
-
-    background:
-
-        linear-gradient(
-
-            180deg,
-
-            rgba(255,255,255,.05),
-
-            rgba(255,255,255,.02)
-
-        );
-
-    border:1px solid rgba(255,255,255,.08);
-
-    backdrop-filter:blur(20px);
-
-    transition:
-
-        transform .45s cubic-bezier(.22,1,.36,1),
-
-        border-color .45s,
-
-        box-shadow .45s;
-
 }
 
-.card:hover{
-
-    transform:
-
-        translateY(-10px);
-
-    border-color:
-
-        rgba(242,101,34,.4);
-
-    box-shadow:
-
-        0 25px 70px rgba(0,0,0,.45);
-
+.cell{
+    min-width:0;
 }
 
-.large{
-
+.cell.large{
     grid-row:span 2;
-
 }
 
 .glow{
@@ -352,11 +312,11 @@ h2{
 
     opacity:0;
 
-    transition:.5s;
+    transition:opacity 200ms ease-out;
 
 }
 
-.card:hover .glow{
+.feature-card:hover .glow{
 
     opacity:1;
 
@@ -404,182 +364,112 @@ h2{
 
 }
 
-/* Live tracking — pin with expanding pulse rings */
+/* Icon reactions are transitions on the card hover, and only where the visitor has
+   not asked for less motion. Nothing loops. */
 
+/* Live tracking: signal rings appear around the pin */
 .pin-icon .ring{
-
     fill:none;
-
     stroke:var(--orange);
-
     stroke-width:1;
-
     opacity:0;
-
     transform-origin:16px 13px;
-
+    transition:opacity 200ms ease-out;
 }
 
-.card:hover .pin-icon .ring-1{
-
-    animation:pulseRing 1.8s ease-out infinite;
-
+.feature-card:hover .pin-icon .ring-1{
+    opacity:.55;
 }
 
-.card:hover .pin-icon .ring-2{
-
-    animation:pulseRing 1.8s ease-out .6s infinite;
-
+.feature-card:hover .pin-icon .ring-2{
+    opacity:.28;
 }
 
 .pin-icon path,
 .pin-icon circle:last-child{
-
     fill:rgba(242,101,34,.12);
-
 }
 
-@keyframes pulseRing{
-
-    0%{
-
-        transform:scale(.55);
-
-        opacity:.65;
-
-    }
-
-    100%{
-
-        transform:scale(1.6);
-
-        opacity:0;
-
-    }
-
-}
-
-/* ETA — clock hands sweep on hover */
-
+/* ETA: the minute hand turns */
 .clock-icon .hands{
-
     transform-origin:16px 16px;
-
 }
 
-.card:hover .clock-icon .minute{
-
-    animation:sweep 1.4s cubic-bezier(.65,0,.35,1) infinite;
+.clock-icon .minute{
     transform-origin:16px 16px;
-
 }
 
-@keyframes sweep{
-
-    from{ transform:rotate(0deg); }
-
-    to{ transform:rotate(360deg); }
-
-}
-
-/* Smart routes — path draws itself on hover */
-
+/* Smart routes: the path is always drawn. It used to start hidden and draw on
+   hover, so on a phone, with no hover, the icon was missing its line. */
 .route-icon .path-line{
-
     stroke-dasharray:1;
-
-    stroke-dashoffset:1;
-
-    transition:stroke-dashoffset .9s cubic-bezier(.22,1,.36,1);
-
-}
-
-.card:hover .route-icon .path-line{
-
     stroke-dashoffset:0;
-
 }
 
 .route-icon circle{
-
     fill:var(--orange);
-
     stroke:none;
-
 }
 
-/* Arrival alerts — bell oscillates on hover */
-
+/* Arrival alerts: the bell tilts */
 .bell-icon .bell{
-
     transform-origin:16px 12px;
-
     fill:rgba(242,101,34,.12);
-
 }
 
-.card:hover .bell-icon .bell{
-
-    animation:ring 1s ease-in-out;
-
-}
-
-@keyframes ring{
-
-    0%,100%{ transform:rotate(0deg); }
-
-    20%{ transform:rotate(14deg); }
-
-    40%{ transform:rotate(-12deg); }
-
-    60%{ transform:rotate(8deg); }
-
-    80%{ transform:rotate(-4deg); }
-
-}
-
-/* Offline favourites — bookmark fills with orange on hover */
-
+/* Offline favourites: the bookmark fills */
 .bookmark-icon .bookmark-outline{
-
     stroke:var(--orange);
-
 }
 
 .bookmark-icon .bookmark-fill{
-
     fill:var(--orange);
-
     stroke:none;
-
 }
 
 .bookmark-icon .fill-rect{
-
     transform:scaleY(0);
-
     transform-origin:bottom;
-
-    transition:transform .6s cubic-bezier(.22,1,.36,1);
-
+    transition:opacity 200ms ease-out;
 }
 
-.card:hover .bookmark-icon .fill-rect{
-
+.feature-card:hover .bookmark-icon .fill-rect{
     transform:translateY(0) scaleY(1);
-
 }
 
-@media(prefers-reduced-motion:reduce){
+@media (prefers-reduced-motion:no-preference){
+    .pin-icon .ring{
+        transform:scale(.55);
+        transition:opacity 200ms ease-out, transform 300ms var(--ease);
+    }
 
-.pin-icon .ring,
-.clock-icon .minute,
-.bell-icon .bell{
+    .feature-card:hover .pin-icon .ring-1{
+        transform:scale(1.15);
+    }
 
-animation:none !important;
+    .feature-card:hover .pin-icon .ring-2{
+        transform:scale(1.6);
+    }
 
-}
+    .clock-icon .minute{
+        transition:transform 600ms var(--ease);
+    }
 
+    .feature-card:hover .clock-icon .minute{
+        transform:rotate(180deg);
+    }
+
+    .bell-icon .bell{
+        transition:transform 300ms var(--ease);
+    }
+
+    .feature-card:hover .bell-icon .bell{
+        transform:rotate(12deg);
+    }
+
+    .bookmark-icon .fill-rect{
+        transition:transform 400ms var(--ease);
+    }
 }
 
 h3{
@@ -590,7 +480,7 @@ h3{
 
 }
 
-.card p{
+.feature-card p{
 
     color:var(--text-2);
 
@@ -625,11 +515,8 @@ grid-template-columns:1fr;
 grid-auto-rows:auto;
 
 }
-
-.card{
-
-min-height:240px;
-
+.feature-card{
+min-height:15rem;
 }
 
 }

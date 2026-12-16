@@ -171,7 +171,7 @@
 
 <div class="blog-root" bind:this={rootEl}>
   <!-- ═══ HERO: split layout, one large featured card ═══ -->
-  <header class="hero">
+  <header class="blog-hero">
     {#if floaters.length}
       <div class="floaters" aria-hidden="true">
         {#each floaters as f, i (i)}
@@ -268,7 +268,7 @@
                   featuredPost.topic
                 ]}
               </span>
-              <span class="badge">Latest</span>
+              <span class="fp-badge">Latest</span>
             </div>
             <div class="fp-bottom">
               <h2 class="fp-title">{featuredPost.title}</h2>
@@ -381,7 +381,7 @@
 
   /* ── ENTER: hero stages in, 100ms apart. Hidden state lives in the keyframe. ── */
   .rise {
-    animation: fade-in 300ms ease-out both;
+    animation: fade-in 300ms ease-out backwards;
     animation-delay: calc(var(--i, 0) * 100ms);
   }
   @keyframes fade-in {
@@ -410,7 +410,7 @@
   }
 
   /* ── HERO ── */
-  .hero {
+  .blog-hero {
     position: relative;
     overflow: hidden;
     padding: 7.5rem 0 4.5rem;
@@ -459,7 +459,7 @@
   .word {
     display: block;
     color: var(--tint);
-    animation: swap 250ms ease-out both;
+    animation: swap 250ms ease-out backwards;
   }
   .w0 {
     font-family: Georgia, "Times New Roman", serif;
@@ -565,7 +565,7 @@
     transform: rotate(var(--r));
     /* Eases at each end because the path reverses. A linear loop would turn abruptly. */
     animation:
-      fade-in 600ms ease-out both,
+      fade-in 600ms ease-out backwards,
       drift var(--d) ease-in-out infinite alternate;
   }
   .f-tag {
@@ -650,7 +650,7 @@
     align-items: center;
     gap: 0.75rem;
   }
-  .badge {
+  .fp-badge {
     padding: 0.3rem 0.75rem;
     border-radius: 100px;
     background: #fff;
@@ -752,7 +752,7 @@
 
   /* ── SCROLL ENTER: runs once. Paused at its first frame until the card is seen. ── */
   [data-reveal]:global(.pre) {
-    animation: fade-in 400ms ease-out both paused;
+    animation: fade-in 400ms ease-out backwards paused;
   }
   [data-reveal]:global(.pre.in) {
     animation-play-state: running;
@@ -786,7 +786,7 @@
 
   /* ── RESPONSIVE ── */
   @media (max-width: 960px) {
-    .hero {
+    .blog-hero {
       padding: 6rem 0 3.5rem;
     }
     .hero-grid {
@@ -820,7 +820,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .floater {
-      animation: fade-in 600ms ease-out both;
+      animation: fade-in 600ms ease-out backwards;
     }
     .word {
       animation: none;

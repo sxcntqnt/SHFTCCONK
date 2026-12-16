@@ -1,8 +1,13 @@
 <script lang="ts">
-    import AnimatedSection from "./AnimatedSection.svelte";
+    import { reveal } from "$lib/actions/reveal";
     import GlowCard from "./GlowCard.svelte";
     import SectionHeading from "./SectionHeading.svelte";
     import { slide } from "svelte/transition";
+
+    /* Svelte transitions ignore the visitor's motion preference, so ask here. */
+    const reduceMotion =
+        typeof matchMedia !== "undefined" &&
+        matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     interface FAQ {
         question: string;
@@ -44,20 +49,21 @@
     }
 </script>
 
-<AnimatedSection>
-
 <section class="faq">
 
-    <SectionHeading
+    <div use:reveal>
+        <SectionHeading
         eyebrow="QUESTIONS"
         title="Frequently asked questions"
         subtitle="Everything you need to know before downloading Matatu Pulse."
     />
+    </div>
 
-    <div class="list">
+    <div class="faq-list">
 
         {#each faqs as item, index}
 
+            <div use:reveal>
             <GlowCard padding="0" hoverLift={false}>
 
                 <button
@@ -92,7 +98,7 @@
                         id={`faq-answer-${index}`}
                         role="region"
                         aria-labelledby={`faq-question-${index}`}
-                        transition:slide
+                        transition:slide={{ duration: reduceMotion ? 0 : 250 }}
                     >
 
                         <p>
@@ -106,14 +112,13 @@
                 {/if}
 
             </GlowCard>
+            </div>
 
         {/each}
 
     </div>
 
 </section>
-
-</AnimatedSection>
 
 <style>
 
@@ -123,7 +128,7 @@
 
 }
 
-.list{
+.faq-list{
 
     width:min(900px,100%);
 
@@ -161,7 +166,7 @@
 
     font:inherit;
 
-    transition:background .3s;
+    transition:background-color 150ms ease-out;
 
 }
 
@@ -199,7 +204,7 @@
 
     font-size:1.5rem;
 
-    transition:.35s;
+    transition:transform 200ms cubic-bezier(.22,1,.36,1), background-color 150ms ease-out;
 
     flex-shrink:0;
 
@@ -227,6 +232,12 @@
 
     max-width:700px;
 
+}
+
+@media (prefers-reduced-motion:reduce){
+.plus{
+transition:none;
+}
 }
 
 @media(max-width:768px){

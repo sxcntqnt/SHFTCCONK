@@ -5,7 +5,6 @@
   import { page } from "$app/state"
   import { browser } from "$app/environment"
   import { WebsiteName } from "../../../config"
-  import { ROLES } from "$lib/features/auth/stores/roles"
   import { currentTrip } from "$lib/features/trips/userTripStore"
 
   import type { LayoutProps } from "./$types"

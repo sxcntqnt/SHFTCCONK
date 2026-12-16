@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { reveal } from "$lib/actions/reveal";
+    import GlowCard from "./GlowCard.svelte";
 
     type Stat = {
         value: number;
@@ -8,6 +9,8 @@
         description: string;
     };
 
+    /* Real values are rendered straight away. Counting up from zero meant the
+       server HTML said "0/7" and "0%" until JavaScript ran. */
     const stats: Stat[] = [
         {
             value: 24,
@@ -34,267 +37,100 @@
             description: "Smarter commuting"
         }
     ];
-
-    let section: HTMLElement;
-
-    // Displayed values, one per stat — updated in place via rAF and
-    // reassigned so Svelte's reactivity picks up each frame.
-    let displayed: number[] = stats.map(() => 0);
-
-    function runCounters() {
-        const duration = 1200;
-        const start = performance.now();
-        const reduceMotion =
-            window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-        if (reduceMotion) {
-            displayed = stats.map((s) => s.value);
-            return;
-        }
-
-        function frame(now: number) {
-            const progress = Math.min((now - start) / duration, 1);
-            const eased = 1 - Math.pow(1 - progress, 3);
-
-            displayed = stats.map((s) => Math.round(s.value * eased));
-
-            if (progress < 1) {
-                requestAnimationFrame(frame);
-            }
-        }
-
-        requestAnimationFrame(frame);
-    }
-
-    onMount(() => {
-        const observer = new IntersectionObserver(
-            ([entry]) => {
-                if (entry.isIntersecting) {
-                    runCounters();
-                    observer.disconnect();
-                }
-            },
-            { threshold: 0.35 }
-        );
-
-        observer.observe(section);
-
-        return () => observer.disconnect();
-    });
 </script>
 
-<section bind:this={section} class="stats">
+<!-- Named trust-stats, not stats: DaisyUI's .stats is display:inline-grid and
+     shrank this row to its content. -->
+<section class="trust-stats">
+    <div class="stats-grid mp-dim">
+        {#each stats as stat}
+            <div class="cell" use:reveal>
+                <GlowCard padding="2.5rem">
+                    <h3>
+                        <span class="number">{stat.value}</span>
+                        <span class="suffix">{stat.suffix}</span>
+                    </h3>
 
-    <div class="container">
+                    <h4>
+                        {stat.label}
+                    </h4>
 
-        {#each stats as stat, i}
-
-            <article class="card">
-
-                <h3>
-
-                    <span class="number">
-
-                        {displayed[i]}
-
-                    </span>
-
-                    <span class="suffix">
-
-                        {stat.suffix}
-
-                    </span>
-
-                </h3>
-
-                <h4>
-
-                    {stat.label}
-
-                </h4>
-
-                <p>
-
-                    {stat.description}
-
-                </p>
-
-            </article>
-
+                    <p>
+                        {stat.description}
+                    </p>
+                </GlowCard>
+            </div>
         {/each}
-
     </div>
-
 </section>
 
 <style>
-
-.stats{
-
+.trust-stats{
     position:relative;
-
     padding:6rem 2rem;
-
 }
 
-.container{
-
+.stats-grid{
     width:min(1200px,100%);
-
     margin:auto;
-
     display:grid;
-
     grid-template-columns:repeat(4,1fr);
-
     gap:1.75rem;
-
 }
 
-.card{
-
-    position:relative;
-
-    padding:2.5rem;
-
-    border-radius:28px;
-
-    background:
-
-        linear-gradient(
-
-            180deg,
-
-            rgba(255,255,255,.05),
-
-            rgba(255,255,255,.025)
-
-        );
-
-    border:1px solid rgba(255,255,255,.08);
-
-    backdrop-filter:blur(24px);
-
-    transition:
-
-        transform .4s cubic-bezier(.22,1,.36,1),
-
-        border-color .4s,
-
-        background .4s;
-
-}
-
-.card:hover{
-
-    transform:translateY(-8px);
-
-    border-color:rgba(242,101,34,.45);
-
-    background:
-
-        linear-gradient(
-
-            180deg,
-
-            rgba(242,101,34,.08),
-
-            rgba(255,255,255,.03)
-
-        );
-
+.cell{
+    min-width:0;
 }
 
 h3{
-
     margin:0;
-
     display:flex;
-
     align-items:flex-start;
-
     gap:.2rem;
-
 }
 
 .number{
-
     font-size:3rem;
-
     font-weight:800;
-
     color:white;
-
     line-height:1;
-
     letter-spacing:-.04em;
-
+    font-optical-sizing:auto;
     font-variant-numeric:tabular-nums;
-
 }
 
 .suffix{
-
     color:var(--orange);
-
     font-size:1.25rem;
-
     font-weight:700;
-
     margin-top:.4rem;
-
 }
 
 h4{
-
     margin:1rem 0 .4rem;
-
     font-size:1.1rem;
-
     color:white;
-
 }
 
 p{
-
     margin:0;
-
     color:var(--text-2);
-
     line-height:1.6;
-
 }
 
 @media(max-width:1000px){
-
-.container{
-
-grid-template-columns:repeat(2,1fr);
-
-}
-
+    .stats-grid{
+        grid-template-columns:repeat(2,1fr);
+    }
 }
 
 @media(max-width:640px){
+    .stats-grid{
+        grid-template-columns:1fr;
+    }
 
-.container{
-
-grid-template-columns:1fr;
-
+    .number{
+        font-size:2.5rem;
+    }
 }
-
-.card{
-
-padding:2rem;
-
-}
-
-.number{
-
-font-size:2.5rem;
-
-}
-
-}
-
 </style>

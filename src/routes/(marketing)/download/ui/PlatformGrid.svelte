@@ -1,5 +1,5 @@
 <script lang="ts">
-    import AnimatedSection from "./AnimatedSection.svelte";
+    import { reveal } from "$lib/actions/reveal";
     import GlowCard from "./GlowCard.svelte";
     import SectionHeading from "./SectionHeading.svelte";
 
@@ -59,11 +59,10 @@
     ];
 </script>
 
-<AnimatedSection>
-
 <section class="platforms">
 
-    <SectionHeading
+    <div use:reveal>
+        <SectionHeading
 
         eyebrow="AVAILABLE EVERYWHERE"
 
@@ -72,19 +71,21 @@
         subtitle="Whether you're checking from your phone before leaving home or planning your journey from your laptop, Matatu Pulse stays with you."
 
     />
+    </div>
 
-    <div class="grid">
+    <div class="grid mp-dim">
 
         {#each platforms as platform}
 
-             <GlowCard highlight={platform.primary}>
+             <div class="cell" use:reveal>
+            <GlowCard highlight={platform.primary}>
 
 
                 <a
 
                     href={platform.href}
 
-                    class="card"
+                    class="platform-link"
 
                     rel="external"
 
@@ -161,7 +162,7 @@
 
                         {#if platform.primary}
 
-                            <span class="badge">
+                            <span class="rec-badge">
 
                                 Recommended
 
@@ -219,14 +220,13 @@
                 </a>
 
             </GlowCard>
+            </div>
 
         {/each}
 
     </div>
 
 </section>
-
-</AnimatedSection>
 
 <style>
 
@@ -252,7 +252,7 @@
 
 }
 
-.card{
+.platform-link{
 
     display:flex;
 
@@ -260,12 +260,14 @@
 
     height:100%;
 
-    border-radius:30px;
-
     color:inherit;
 
     text-decoration:none;
 
+}
+
+.cell{
+    min-width:0;
 }
 
 .top{
@@ -325,14 +327,14 @@
 
 }
 
-.card:has(.badge) .icon{
+.platform-link:has(.rec-badge) .icon{
 
     background:rgba(242,101,34,.18);
 
 }
 
 
-.badge{
+.rec-badge{
 
     background:
 
@@ -391,21 +393,21 @@ p{
 }
 
 .arrow{
-
     width:22px;
-
-    transition:.35s;
-
 }
 
-.card:hover .arrow{
+.platform-link{
+    --ease:cubic-bezier(.22,1,.36,1);
+}
 
-    transform:
+@media (prefers-reduced-motion:no-preference){
+    .arrow{
+        transition:translate 200ms var(--ease);
+    }
 
-        translateX(6px)
-
-        translateY(-6px);
-
+    .platform-link:hover .arrow{
+        translate:4px -4px;
+    }
 }
 
 @media(max-width:768px){

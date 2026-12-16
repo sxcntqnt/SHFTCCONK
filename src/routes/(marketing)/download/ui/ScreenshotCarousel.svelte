@@ -58,7 +58,9 @@
 
     function start() {
         stop();
-        timer = window.setInterval(next, 6000);
+        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            timer = window.setInterval(next, 6000);
+        }
     }
 
     function stop() {
@@ -86,7 +88,7 @@
     });
 </script>
 
-<section class="carousel">
+<section class="shot-carousel">
 
     <div class="container">
 
@@ -130,7 +132,7 @@
                     >
                         {#if current === i}
                             <span
-                                class="progress"
+                                class="shot-progress"
                                 class:paused={hovered}
                                 style="animation-duration:6000ms"
                             ></span>
@@ -145,6 +147,9 @@
 
         <div
             class="phone"
+            role="group"
+            aria-roledescription="carousel"
+            aria-label="App screenshots"
             on:mouseenter={onEnter}
             on:mouseleave={onLeave}
         >
@@ -192,7 +197,7 @@
 
 <style>
 
-.carousel{
+.shot-carousel{
 
     padding:10rem 2rem;
 
@@ -462,7 +467,7 @@ h2{
     width:42px;
 
 }
-.progress{
+.shot-progress{
     position:absolute;
     inset:0;
 
@@ -479,7 +484,7 @@ h2{
 
 
 
-.progress.paused{
+.shot-progress.paused{
 
     animation-play-state:paused;
 
@@ -496,7 +501,7 @@ h2{
 
 @media(prefers-reduced-motion:reduce){
 
-.progress{
+.shot-progress{
 
 animation:none;
 
