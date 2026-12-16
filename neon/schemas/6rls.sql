@@ -395,22 +395,6 @@ create policy "vehicles_delete" on vehicles
 alter table bookings enable row level security;
 
 -- Passengers see their own bookings (fast-path)
--- + scoped booking.view for org/branch/dept staff
-create policy "bookings_select" on bookings
-  for select to app_backend using (
-    passenger_actor_id = any(public.get_cached_actor_ids())
-    or exists (
-      select 1 from public.my_permissions mp
-      where mp.effect = 'allow'
-        and mp.action = 'booking.view'
-        and (
-          (mp.level = 'org'        and mp.scope_id = bookings.organization_id)
-          or (mp.level = 'branch'  and mp.scope_id = bookings.branch_id)
-          or (mp.level = 'department' and mp.scope_id = bookings.department_id)
-          or mp.level = 'federal'
-        )
-    )
-  );
 
 create policy "bookings_update" on bookings
   for update to app_backend using (
@@ -427,22 +411,239 @@ create policy "bookings_update" on bookings
     )
   );
 
-create policy "bookings_insert" on bookings
-  for insert to app_backend with check (
-    passenger_actor_id = any(public.get_cached_actor_ids())
-    or exists (
-      select 1 from public.my_permissions mp
-      where mp.effect = 'allow'
-        and mp.action = 'booking.create'
-        and (
-          (mp.level = 'org'        and mp.scope_id = bookings.organization_id)
-          or (mp.level = 'branch'  and mp.scope_id = bookings.branch_id)
-          or (mp.level = 'department' and mp.scope_id = bookings.department_id)
-          or mp.level = 'federal'
-        )
-    )
-  );
 
+
+-- ============================================================
+-- PASSENGER RESERVATION ACCESS
+-- ============================================================
+
+-- Passengers can discover only active vehicles that have an
+-- active operating session. Existing staff policy is preserved.
+create policy "vehicles_passenger_active_session_select"
+on public.vehicles
+for select
+to app_backend
+using (
+  active is true
+  and exists (
+    select 1
+    from public.vehicle_sessions vs
+    where vs.vehicle_id = vehicles.id
+      and vs.status = 'active'
+  )
+  and exists (
+    select 1
+    from public.actors a
+    where a.profile_id = public.get_current_profile_id()
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  )
+);
+
+-- Operating sessions are visible to authenticated passengers.
+-- Vehicle visibility is independently restricted by the policy above.
+alter table public.vehicle_sessions enable row level security;
+
+create policy "vehicle_sessions_passenger_active_select"
+on public.vehicle_sessions
+for select
+to app_backend
+using (
+  status = 'active'
+  and exists (
+    select 1
+    from public.actors a
+    where a.profile_id = public.get_current_profile_id()
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  )
+);
+
+-- Replace the broad actor-ID fast path. get_cached_actor_ids()
+-- includes non-passenger actors, so it must not authorize passenger access.
+drop policy if exists "bookings_select" on public.bookings;
+
+create policy "bookings_select"
+on public.bookings
+for select
+to app_backend
+using (
+  exists (
+    select 1
+    from public.actors a
+    where a.id = bookings.passenger_actor_id
+      and a.profile_id = public.get_current_profile_id()
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  )
+  or exists (
+    select 1
+    from public.my_permissions mp
+    where mp.effect = 'allow'
+      and mp.action = 'booking.view'
+      and (
+        (mp.level = 'org' and mp.scope_id = bookings.organization_id)
+        or (mp.level = 'branch' and mp.scope_id = bookings.branch_id)
+        or (mp.level = 'department' and mp.scope_id = bookings.department_id)
+        or mp.level = 'federal'
+      )
+  )
+);
+
+-- Passenger inserts must use their own active PASSENGER actor.
+-- Preserve the existing scoped staff booking.create permission.
+create policy "bookings_insert"
+on public.bookings
+for insert
+to app_backend
+with check (
+  (
+    exists (
+      select 1
+      from public.actors a
+      where a.id = bookings.passenger_actor_id
+        and a.profile_id = public.get_current_profile_id()
+        and a.type = 'PASSENGER'
+        and a.status = 'active'
+    )
+    and exists (
+      select 1
+      from public.vehicles v
+      join public.vehicle_sessions vs
+        on vs.vehicle_id = v.id
+      where v.id = bookings.vehicle_id
+        and vs.id = bookings.vehicle_session_id
+        and v.active is true
+        and vs.status = 'active'
+    )
+  )
+  or exists (
+    select 1
+    from public.my_permissions mp
+    where mp.effect = 'allow'
+      and mp.action = 'booking.create'
+      and (
+        (mp.level = 'org' and mp.scope_id = bookings.organization_id)
+        or (mp.level = 'branch' and mp.scope_id = bookings.branch_id)
+        or (mp.level = 'department' and mp.scope_id = bookings.department_id)
+        or mp.level = 'federal'
+      )
+  )
+);
+
+-- Seat allocations are visible only through the passenger's own booking.
+alter table public.booking_seats enable row level security;
+
+create policy "booking_seats_passenger_select"
+on public.booking_seats
+for select
+to app_backend
+using (
+  exists (
+    select 1
+    from public.bookings b
+    join public.actors a
+      on a.id = b.passenger_actor_id
+    where b.id = booking_seats.booking_id
+      and a.profile_id = public.get_current_profile_id()
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  )
+);
+
+-- A passenger can allocate seats only to their own booking.
+create policy "booking_seats_passenger_insert"
+on public.booking_seats
+for insert
+to app_backend
+with check (
+  status = 'held'
+  and exists (
+    select 1
+    from public.bookings b
+    join public.actors a
+      on a.id = b.passenger_actor_id
+    join public.vehicle_sessions vs
+      on vs.id = b.vehicle_session_id
+    where b.id = booking_seats.booking_id
+      and b.vehicle_session_id = booking_seats.vehicle_session_id
+      and vs.status = 'active'
+      and a.profile_id = public.get_current_profile_id()
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  )
+);
+
+-- ═══════════════════════════════════════════════════════════
+-- BOOKING PAYMENTS
+-- ═══════════════════════════════════════════════════════════
+
+alter table public.booking_payments enable row level security;
+
+create policy "booking_payments_passenger_select"
+on public.booking_payments
+for select
+to app_backend
+using (
+  exists (
+    select 1
+    from public.bookings b
+    join public.actors a
+      on a.id = b.passenger_actor_id
+    where b.id = booking_payments.booking_id
+      and a.profile_id = public.get_current_profile_id()
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  )
+);
+
+create policy "booking_payments_passenger_insert"
+on public.booking_payments
+for insert
+to app_backend
+with check (
+  status = 'pending'
+  and exists (
+    select 1
+    from public.bookings b
+    join public.actors a
+      on a.id = b.passenger_actor_id
+    where b.id = booking_payments.booking_id
+      and b.status = 'pending'
+      and a.profile_id = public.get_current_profile_id()
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  )
+);
+
+create policy "booking_payments_passenger_update"
+on public.booking_payments
+for update
+to app_backend
+using (
+  status = 'pending'
+  and exists (
+    select 1
+    from public.bookings b
+    join public.actors a on a.id = b.passenger_actor_id
+    where b.id = booking_payments.booking_id
+      and a.profile_id = public.get_current_profile_id()
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  )
+)
+with check (
+  status = 'pending'
+  and exists (
+    select 1
+    from public.bookings b
+    join public.actors a on a.id = b.passenger_actor_id
+    where b.id = booking_payments.booking_id
+      and a.profile_id = public.get_current_profile_id()
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  )
+);
 
 -- ═══════════════════════════════════════════════════════════
 -- STAGE ASSIGNMENTS
@@ -878,6 +1079,12 @@ create policy "mpesa_customers_write_backend" on mpesa_customers
   to app_backend
   using (true)
   with check (true);
+
+alter table public.mpesa_callback_inbox enable row level security;
+
+
+alter table public.booking_payment_reconciliation
+  enable row level security;
 
 
 -- ═══════════════════════════════════════════════════════════

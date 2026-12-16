@@ -214,21 +214,151 @@ create table vehicles (
   created_at timestamptz default now()
 );
 
--- Bookings
+-- 1. A real operating run, independent of scheduled departures.
+create table vehicle_sessions (
+  id uuid primary key default gen_random_uuid(),
+  vehicle_id uuid not null references vehicles(id) on delete restrict,
+  status text not null default 'active'
+    check (status in ('active', 'closed')),
+  journey_pass_amount numeric(12,2) not null
+    check (journey_pass_amount > 0),
+  started_by uuid references actors(id),
+  started_at timestamptz not null default now(),
+  ended_at timestamptz,
+  unique (id, vehicle_id),
+  check (
+    (status = 'active' and ended_at is null)
+    or (status = 'closed' and ended_at is not null)
+  )
+);
+
+-- 2. Bookings (with session linkage inline)
 create table bookings (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid references organizations(id) on delete set null,
   branch_id uuid references branches(id) on delete set null,
   department_id uuid references departments(id) on delete set null,
   vehicle_id uuid references vehicles(id) on delete set null,
+  vehicle_session_id uuid,
   passenger_actor_id uuid references actors(id) on delete set null,
   route_from text,
   route_to text,
   fare numeric,
   status text default 'pending',
   metadata jsonb default '{}',
-  created_at timestamptz default now()
+  created_at timestamptz default now(),
+
+  constraint bookings_session_vehicle_fk
+    foreign key (vehicle_session_id, vehicle_id)
+    references vehicle_sessions(id, vehicle_id),
+
+  constraint bookings_id_session_unique
+    unique (id, vehicle_session_id)
 );
+
+
+-- Individual Journey Pass seat allocations.
+create table booking_seats (
+  id uuid primary key default gen_random_uuid(),
+
+  booking_id uuid not null,
+  vehicle_session_id uuid not null,
+
+  seat_number integer not null
+    check (seat_number > 0),
+
+  status text not null default 'held'
+    check (status in ('held', 'confirmed', 'released')),
+
+  hold_expires_at timestamptz,
+
+  created_at timestamptz not null default now(),
+  released_at timestamptz,
+
+  foreign key (booking_id, vehicle_session_id)
+    references bookings(id, vehicle_session_id)
+    on delete restrict,
+
+  unique (booking_id, seat_number)
+);
+
+-- Booking payment attempts (Safaricom STK Push)
+create table booking_payments (
+  id uuid primary key default gen_random_uuid(),
+  booking_id uuid not null references bookings(id) on delete restrict,
+
+  checkout_request_id text unique,
+  merchant_request_id text,
+
+  amount numeric(12,2) not null check (amount > 0),
+  phone text not null,
+  initiation_started_at timestamptz,
+
+  status text not null default 'pending'
+    check (status in ('pending', 'completed', 'failed')),
+
+  mpesa_receipt text,
+  result_code integer,
+  result_desc text,
+  callback_payload jsonb not null default '{}',
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  completed_at timestamptz
+);
+
+
+-- Durable inbox for asynchronous Safaricom STK callbacks.
+-- The CheckoutRequestID makes callback delivery idempotent.
+create table mpesa_callback_inbox (
+  checkout_request_id text primary key,
+  callback_payload jsonb not null,
+
+  status text not null default 'pending'
+    check (status in ('pending', 'processed', 'needs_review')),
+
+  settlement_result text,
+  attempts integer not null default 0
+    check (attempts >= 0),
+
+  received_at timestamptz not null default now(),
+  last_attempt_at timestamptz,
+  processed_at timestamptz,
+  last_error text
+);
+
+
+-- Reconciliation queue for payment attempts whose provider outcome
+-- cannot be correlated automatically, for example when the STK
+-- initiation response never persisted a CheckoutRequestID.
+create table booking_payment_reconciliation (
+  id uuid primary key default gen_random_uuid(),
+
+  payment_id uuid not null unique
+    references booking_payments(id) on delete restrict,
+
+  reason text not null
+    check (reason in ('checkout_id_missing')),
+
+  status text not null default 'pending'
+    check (status in (
+      'pending',
+      'investigating',
+      'resolved',
+      'unrecoverable'
+    )),
+
+  attempts integer not null default 0
+    check (attempts >= 0),
+
+  last_error text,
+  metadata jsonb not null default '{}',
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  resolved_at timestamptz
+);
+
 
 -- Stage assignments (operator ↔ route ↔ vehicles)
 create table stage_assignments (

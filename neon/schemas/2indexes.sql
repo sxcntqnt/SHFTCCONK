@@ -67,6 +67,8 @@ create index idx_vehicles_scope
 create index idx_vehicles_org on vehicles(organization_id);
 create index idx_vehicles_branch on vehicles(branch_id);
 
+create unique index idx_vehicle_sessions_one_active  on vehicle_sessions(vehicle_id) where status = 'active';
+
 -- Booking scope
 create index idx_bookings_scope
   on bookings (id)
@@ -75,11 +77,48 @@ create index idx_bookings_scope
 create index idx_bookings_org on bookings(organization_id);
 create index idx_bookings_vehicle on bookings(vehicle_id);
 
+create index idx_booking_payments_booking
+  on booking_payments (booking_id, created_at desc);
+
+create unique index idx_booking_payments_receipt
+  on booking_payments (mpesa_receipt)
+  where mpesa_receipt is not null;
+
+create unique index idx_booking_payments_one_success
+  on booking_payments (booking_id)
+  where status = 'completed';
+
+create unique index idx_booking_seats_active
+  on booking_seats(vehicle_session_id, seat_number)
+  where status in ('held', 'confirmed');
+
+create index idx_booking_payments_uninitiated_expiry
+  on booking_payments (created_at)
+  where status = 'pending'
+    and initiation_started_at is null;
+
+create index idx_booking_payments_initiated_expiry
+  on booking_payments (created_at)
+  where status = 'pending'
+    and initiation_started_at is not null;
+
+create index idx_booking_seats_held_by_booking
+  on booking_seats (booking_id, hold_expires_at)
+  where status = 'held';
+
+
+create index idx_booking_payment_reconciliation_pending
+  on booking_payment_reconciliation (created_at)
+  where status in ('pending', 'investigating');
+
 -- ── Operational ────────────────────────────────────────────
 create index idx_stage_assignments_operator on stage_assignments(operator_id);
 create index idx_org_members_org on organization_members(organization_id);
 create index idx_compliance_vehicle on compliance_events(vehicle_id);
 create index idx_invite_tokens_org on invite_tokens(organization_id);
+create index idx_vehicle_sessions_vehicle on vehicle_sessions(vehicle_id, started_at desc);
+create index idx_booking_seats_booking on booking_seats(booking_id);
+
 
 -- Org news
 create index if not exists idx_org_news_org on public.org_news(organization_id);
@@ -100,6 +139,11 @@ create index on mpesa_payouts    (created_at desc);
 create index on mpesa_settlements (organization_id);
 create index on mpesa_settlements (status);
 create index on mpesa_settlements (created_at desc);
+
+create index idx_mpesa_callback_inbox_pending
+  on mpesa_callback_inbox (received_at)
+  where status = 'pending';
+
 
 -- Geofences
 create index if not exists idx_geofences_profile on public.geofences(profile_id);

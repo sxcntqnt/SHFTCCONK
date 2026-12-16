@@ -88,7 +88,7 @@ grant execute on function public.create_profile to app_backend;
 revoke execute on function public.create_default_org_policy_groups from public;
 grant execute on function public.create_default_org_policy_groups to app_backend;
 
-
+grant select, insert, update on public.booking_payments to app_backend;
 -- ═══════════════════════════════════════════════════════════
 -- TIER 2: NOT CALLABLE (triggers + internal)
 -- ═══════════════════════════════════════════════════════════
@@ -114,3 +114,103 @@ revoke all on public.effective_permissions_raw from public, app_backend;
 -- User-scoped view: app_backend only
 revoke all on public.my_permissions from public;
 grant select on public.my_permissions to app_backend;
+
+revoke all on function public.settle_booking_payment(
+  text, integer, text, numeric, text, jsonb
+) from public;
+
+grant execute on function public.settle_booking_payment(
+  text, integer, text, numeric, text, jsonb
+) to app_backend;
+
+
+-- Passenger reservation discovery and creation.
+grant select on public.vehicles to app_backend;
+grant select on public.vehicle_sessions to app_backend;
+
+grant select, insert on public.bookings to app_backend;
+grant select, insert on public.booking_seats to app_backend;
+
+
+
+revoke all on function public.mark_booking_payment_accepted(
+  uuid, text, text
+) from public;
+
+grant execute on function public.mark_booking_payment_accepted(
+  uuid, text, text
+) to app_backend;
+
+
+revoke all on function public.fail_booking_payment_initiation(
+  uuid, text
+) from public;
+
+grant execute on function public.fail_booking_payment_initiation(
+  uuid, text
+) to app_backend;
+
+revoke all on function
+  public.mark_booking_payment_initiation_started(uuid)
+  from public;
+
+grant execute on function
+  public.mark_booking_payment_initiation_started(uuid)
+  to app_backend;
+
+revoke all on function
+  public.expire_uninitiated_booking_payments(integer)
+  from public;
+
+grant execute on function
+  public.expire_uninitiated_booking_payments(integer)
+  to app_backend;
+
+revoke all on function
+  public.record_mpesa_callback(text, jsonb)
+  from public;
+
+grant execute on function
+  public.record_mpesa_callback(text, jsonb)
+  to app_backend;
+
+
+revoke all on function
+  public.process_mpesa_callback(text)
+  from public;
+
+grant execute on function
+  public.process_mpesa_callback(text)
+  to app_backend;
+revoke all on function
+  public.process_pending_mpesa_callbacks(integer)
+  from public;
+
+grant execute on function
+  public.process_pending_mpesa_callbacks(integer)
+  to app_backend;
+
+
+revoke all on function
+  public.get_passenger_session_occupancy(uuid)
+  from public;
+
+grant execute on function
+  public.get_passenger_session_occupancy(uuid)
+  to app_backend;
+
+revoke all on function
+  public.release_expired_session_seats(uuid)
+  from public;
+
+grant execute on function
+  public.release_expired_session_seats(uuid)
+  to app_backend;
+
+revoke all on function
+  public.expire_initiated_booking_payment_holds(integer)
+  from public;
+
+grant execute on function
+  public.expire_initiated_booking_payment_holds(integer)
+  to app_backend;

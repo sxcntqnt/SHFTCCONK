@@ -848,3 +848,1007 @@ begin
   return coalesce(new, old);
 end;
 $$;
+
+
+-- =========================================================
+-- PASSENGER SEAT AVAILABILITY
+-- =========================================================
+
+create or replace function public.get_passenger_session_occupancy(
+  p_vehicle_session_id uuid
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_profile_id uuid;
+  v_occupied integer;
+begin
+  v_profile_id := public.get_current_profile_id();
+
+  if v_profile_id is null or not exists (
+    select 1
+    from public.actors a
+    where a.profile_id = v_profile_id
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  ) then
+    raise exception 'Active passenger access required'
+      using errcode = '42501';
+  end if;
+
+  if not exists (
+    select 1
+    from public.vehicle_sessions vs
+    join public.vehicles v on v.id = vs.vehicle_id
+    where vs.id = p_vehicle_session_id
+      and vs.status = 'active'
+      and v.active is true
+  ) then
+    raise exception 'Active vehicle session not found'
+      using errcode = '22023';
+  end if;
+
+  select count(*)::integer
+  into v_occupied
+  from public.booking_seats bs
+  where bs.vehicle_session_id = p_vehicle_session_id
+    and (
+      bs.status = 'confirmed'
+      or (
+        bs.status = 'held'
+        and bs.hold_expires_at > now()
+      )
+    );
+
+  return v_occupied;
+end;
+$$;
+
+
+-- =========================================================
+-- SAFARICOM BOOKING PAYMENT SETTLEMENT
+-- =========================================================
+
+create or replace function public.settle_booking_payment(
+  p_checkout_request_id text,
+  p_result_code integer,
+  p_result_desc text,
+  p_amount numeric,
+  p_mpesa_receipt text,
+  p_callback_payload jsonb
+)
+returns text
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_payment public.booking_payments%rowtype;
+  v_booking public.bookings%rowtype;
+  v_seat_count integer;
+  v_invalid_seat_count integer;
+begin
+  -- Lock the payment to prevent concurrent callback processing.
+  select *
+  into v_payment
+  from public.booking_payments
+  where checkout_request_id = p_checkout_request_id
+  for update;
+
+  if not found then
+    return 'not_found';
+  end if;
+
+  if v_payment.status = 'completed' then
+    return 'already_completed';
+  end if;
+
+  if v_payment.status = 'failed' then
+    return 'already_failed';
+  end if;
+
+  -- Lock the associated booking.
+  select *
+  into v_booking
+  from public.bookings
+  where id = v_payment.booking_id
+  for update;
+
+  -- Handle a successful M-Pesa payment when the booking is inactive.
+  if not found or v_booking.status <> 'pending' then
+    if p_result_code = 0 then
+      if p_amount is null
+         or p_amount <> v_payment.amount
+         or nullif(trim(p_mpesa_receipt), '') is null then
+        return 'validation_failed';
+      end if;
+
+      update public.booking_payments
+      set
+        status = 'completed',
+        mpesa_receipt = p_mpesa_receipt,
+        result_code = p_result_code,
+        result_desc = 'Payment received but booking is inactive; reconciliation required',
+        callback_payload = coalesce(p_callback_payload, '{}'::jsonb),
+        completed_at = now(),
+        updated_at = now()
+      where id = v_payment.id;
+
+      return 'reconciliation_required';
+    end if;
+
+    update public.booking_payments
+    set
+      status = 'failed',
+      result_code = p_result_code,
+      result_desc = 'Booking is no longer pending',
+      callback_payload = coalesce(p_callback_payload, '{}'::jsonb),
+      updated_at = now()
+    where id = v_payment.id;
+
+    return 'booking_inactive';
+  end if;
+
+  -- Lock all booking seats before inspecting their state.
+  perform 1
+  from public.booking_seats
+  where booking_id = v_payment.booking_id
+  for update;
+
+  select
+    count(*)::integer,
+    count(*) filter (
+      where status <> 'held'
+         or hold_expires_at is null
+         or hold_expires_at <= now()
+    )::integer
+  into v_seat_count, v_invalid_seat_count
+  from public.booking_seats
+  where booking_id = v_payment.booking_id;
+
+  -- Successful M-Pesa callback.
+  if p_result_code = 0 then
+    if p_amount is null
+       or p_amount <> v_payment.amount
+       or nullif(trim(p_mpesa_receipt), '') is null then
+      return 'validation_failed';
+    end if;
+
+    -- Payment succeeded, but the seats are no longer available.
+    if v_seat_count = 0 or v_invalid_seat_count > 0 then
+      update public.booking_payments
+      set
+        status = 'completed',
+        mpesa_receipt = p_mpesa_receipt,
+        result_code = p_result_code,
+        result_desc = 'Payment received after seat hold expired; reconciliation required',
+        callback_payload = coalesce(p_callback_payload, '{}'::jsonb),
+        completed_at = now(),
+        updated_at = now()
+      where id = v_payment.id;
+
+      update public.bookings
+      set status = 'expired'
+      where id = v_booking.id
+        and status = 'pending';
+
+      update public.booking_seats
+      set
+        status = 'released',
+        released_at = coalesce(released_at, now()),
+        hold_expires_at = now()
+      where booking_id = v_booking.id
+        and status = 'held';
+
+      return 'reconciliation_required';
+    end if;
+
+    -- Payment and seat holds are valid. Confirm everything atomically.
+    update public.booking_payments
+    set
+      status = 'completed',
+      mpesa_receipt = p_mpesa_receipt,
+      result_code = p_result_code,
+      result_desc = p_result_desc,
+      callback_payload = coalesce(p_callback_payload, '{}'::jsonb),
+      completed_at = now(),
+      updated_at = now()
+    where id = v_payment.id;
+
+    update public.bookings
+    set status = 'confirmed'
+    where id = v_booking.id
+      and status = 'pending';
+
+    update public.booking_seats
+    set status = 'confirmed'
+    where booking_id = v_booking.id
+      and status = 'held';
+
+    return 'completed';
+  end if;
+
+  -- Failed or cancelled M-Pesa payment.
+  update public.booking_payments
+  set
+    status = 'failed',
+    result_code = p_result_code,
+    result_desc = p_result_desc,
+    callback_payload = coalesce(p_callback_payload, '{}'::jsonb),
+    updated_at = now()
+  where id = v_payment.id;
+
+  update public.bookings
+  set status = 'cancelled'
+  where id = v_booking.id
+    and status = 'pending';
+
+  update public.booking_seats
+  set
+    status = 'released',
+    released_at = coalesce(released_at, now()),
+    hold_expires_at = now()
+  where booking_id = v_booking.id
+    and status = 'held';
+
+  return 'failed';
+end;
+$$;
+
+
+create or replace function public.mark_booking_payment_accepted(
+  p_payment_id uuid,
+  p_checkout_request_id text,
+  p_merchant_request_id text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_payment public.booking_payments%rowtype;
+  v_booking_status text;
+  v_seat_count integer;
+  v_non_held_count integer;
+  v_expired_count integer;
+begin
+  if nullif(trim(p_checkout_request_id), '') is null then
+    return 'invalid_checkout_id';
+  end if;
+
+  -- Serialize acceptance against callback and initiation-failure processing.
+  select *
+  into v_payment
+  from public.booking_payments
+  where id = p_payment_id
+  for update;
+
+  if not found then
+    return 'not_found';
+  end if;
+
+  if v_payment.status <> 'pending' then
+    return 'payment_not_pending';
+  end if;
+
+  if v_payment.checkout_request_id is not null then
+    if v_payment.checkout_request_id = p_checkout_request_id then
+      return 'already_accepted';
+    end if;
+
+    return 'checkout_conflict';
+  end if;
+
+  -- Verify ownership and lock the booking.
+  -- Do not require pending status yet. Safaricom may have accepted
+  -- the request even if the booking has since become inactive.
+  select b.status
+  into v_booking_status
+  from public.bookings b
+  join public.actors a
+    on a.id = b.passenger_actor_id
+  where b.id = v_payment.booking_id
+    and a.profile_id = public.get_current_profile_id()
+    and a.type = 'PASSENGER'
+    and a.status = 'active'
+  for update of b;
+
+  if not found then
+    return 'not_authorized_or_booking_missing';
+  end if;
+
+  -- Lock seats before inspecting their state.
+  perform 1
+  from public.booking_seats
+  where booking_id = v_payment.booking_id
+  for update;
+
+  select
+    count(*)::integer,
+    count(*) filter (
+      where status <> 'held'
+    )::integer,
+    count(*) filter (
+      where hold_expires_at is null
+         or hold_expires_at <= now()
+    )::integer
+  into v_seat_count, v_non_held_count, v_expired_count
+  from public.booking_seats
+  where booking_id = v_payment.booking_id;
+
+  -- Always persist the provider identifiers once Safaricom accepted.
+  -- This lets the callback locate the payment even when seats expired.
+  update public.booking_payments
+  set
+    checkout_request_id = p_checkout_request_id,
+    merchant_request_id = p_merchant_request_id,
+    updated_at = now()
+  where id = v_payment.id;
+
+  -- The payment is now traceable, but the seats cannot be extended.
+  if v_booking_status <> 'pending'
+     or v_seat_count = 0
+     or v_non_held_count > 0
+     or v_expired_count > 0 then
+    return 'accepted_but_expired';
+  end if;
+
+  -- Five-minute payment window, measured from acceptance recording.
+  update public.booking_seats
+  set hold_expires_at = now() + interval '5 minutes'
+  where booking_id = v_payment.booking_id
+    and status = 'held';
+
+  return 'accepted';
+end;
+$$;
+
+create or replace function public.fail_booking_payment_initiation(
+  p_payment_id uuid,
+  p_reason text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_payment public.booking_payments%rowtype;
+begin
+  select *
+  into v_payment
+  from public.booking_payments
+  where id = p_payment_id
+  for update;
+
+  if not found then
+    return 'not_found';
+  end if;
+
+  if v_payment.status <> 'pending' then
+    return 'payment_not_pending';
+  end if;
+
+  if v_payment.checkout_request_id is not null then
+    return 'already_accepted';
+  end if;
+
+  perform 1
+  from public.bookings b
+  join public.actors a
+    on a.id = b.passenger_actor_id
+  where b.id = v_payment.booking_id
+    and b.status = 'pending'
+    and a.profile_id = public.get_current_profile_id()
+    and a.type = 'PASSENGER'
+    and a.status = 'active';
+
+  if not found then
+    return 'not_authorized_or_booking_inactive';
+  end if;
+
+  update public.booking_payments
+  set
+    status = 'failed',
+    result_desc = left(coalesce(nullif(trim(p_reason), ''), 'STK initiation failed'), 500),
+    updated_at = now()
+  where id = v_payment.id;
+
+  update public.bookings
+  set status = 'cancelled'
+  where id = v_payment.booking_id
+    and status = 'pending';
+
+  update public.booking_seats
+  set
+    status = 'released',
+    released_at = now(),
+    hold_expires_at = now()
+  where booking_id = v_payment.booking_id
+    and status = 'held';
+
+  return 'failed';
+end;
+$$;
+
+
+-- Mark the point at which the application is about to contact Safaricom.
+-- Must run before mpesa.stkPush().
+create or replace function public.mark_booking_payment_initiation_started(
+  p_payment_id uuid
+)
+returns text
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_payment public.booking_payments%rowtype;
+  v_booking_status text;
+  v_seat_count integer;
+  v_invalid_seat_count integer;
+begin
+  select *
+  into v_payment
+  from public.booking_payments
+  where id = p_payment_id
+  for update;
+
+  if not found then
+    return 'not_found';
+  end if;
+
+  if v_payment.status <> 'pending' then
+    return 'payment_not_pending';
+  end if;
+
+  if v_payment.checkout_request_id is not null then
+    return 'already_accepted';
+  end if;
+
+  if v_payment.initiation_started_at is not null then
+    return 'already_started';
+  end if;
+
+  select b.status
+  into v_booking_status
+  from public.bookings b
+  join public.actors a
+    on a.id = b.passenger_actor_id
+  where b.id = v_payment.booking_id
+    and a.profile_id = public.get_current_profile_id()
+    and a.type = 'PASSENGER'
+    and a.status = 'active'
+  for update of b;
+
+  if not found then
+    return 'not_authorized_or_booking_missing';
+  end if;
+
+  if v_booking_status <> 'pending' then
+    return 'booking_inactive';
+  end if;
+
+  perform 1
+  from public.booking_seats
+  where booking_id = v_payment.booking_id
+  for update;
+
+  select
+    count(*)::integer,
+    count(*) filter (
+      where status <> 'held'
+         or hold_expires_at is null
+         or hold_expires_at <= now()
+    )::integer
+  into v_seat_count, v_invalid_seat_count
+  from public.booking_seats
+  where booking_id = v_payment.booking_id;
+
+  if v_seat_count = 0 or v_invalid_seat_count > 0 then
+    return 'hold_expired';
+  end if;
+
+  update public.booking_payments
+  set
+    initiation_started_at = now(),
+    updated_at = now()
+  where id = v_payment.id;
+
+  return 'started';
+end;
+$$;
+
+
+-- Expire only bookings whose payment initiation never started.
+-- Initiated payments are deliberately excluded because Safaricom
+-- may have accepted a request even if the application lost its response.
+create or replace function public.expire_uninitiated_booking_payments(
+  p_limit integer default 100
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_payment public.booking_payments%rowtype;
+  v_booking_status text;
+  v_expired_count integer := 0;
+begin
+  if p_limit is null or p_limit < 1 or p_limit > 1000 then
+    raise exception 'p_limit must be between 1 and 1000';
+  end if;
+
+  for v_payment in
+    select *
+    from public.booking_payments
+    where status = 'pending'
+      and initiation_started_at is null
+      and created_at <= now() - interval '60 seconds'
+    order by created_at
+    for update skip locked
+    limit p_limit
+  loop
+    -- Lock booking after payment, matching the payment lifecycle
+    -- functions' lock order.
+    select status
+    into v_booking_status
+    from public.bookings
+    where id = v_payment.booking_id
+    for update;
+
+    -- Do not expire or release seats for a booking that has
+    -- already transitioned out of pending.
+    if not found or v_booking_status <> 'pending' then
+      continue;
+    end if;
+
+    update public.booking_payments
+
+    set
+      status = 'failed',
+      result_desc = 'Booking expired before payment initiation',
+      updated_at = now()
+    where id = v_payment.id
+      and status = 'pending'
+      and initiation_started_at is null;
+
+    if not found then
+      continue;
+    end if;
+
+    update public.bookings
+    set status = 'expired'
+    where id = v_payment.booking_id
+      and status = 'pending';
+
+    update public.booking_seats
+    set
+      status = 'released',
+      released_at = coalesce(released_at, now()),
+      hold_expires_at = now()
+    where booking_id = v_payment.booking_id
+      and status = 'held';
+
+    v_expired_count := v_expired_count + 1;
+  end loop;
+
+  return v_expired_count;
+end;
+$$;
+
+
+create or replace function public.expire_initiated_booking_payment_holds(
+  p_limit integer default 100
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_payment public.booking_payments%rowtype;
+  v_booking_status text;
+  v_expired_count integer := 0;
+begin
+  if p_limit is null or p_limit < 1 or p_limit > 1000 then
+    raise exception 'p_limit must be between 1 and 1000';
+  end if;
+
+  for v_payment in
+    select bp.*
+    from public.booking_payments bp
+    where bp.status = 'pending'
+      and bp.initiation_started_at is not null
+      and exists (
+        select 1
+        from public.booking_seats bs
+        where bs.booking_id = bp.booking_id
+          and bs.status = 'held'
+      )
+      and not exists (
+        select 1
+        from public.booking_seats bs
+        where bs.booking_id = bp.booking_id
+          and bs.status = 'held'
+          and bs.hold_expires_at > now()
+      )
+    order by bp.created_at
+    limit p_limit
+    for update of bp skip locked
+  loop
+    -- Lock booking after payment.
+    select b.status
+    into v_booking_status
+    from public.bookings b
+    where b.id = v_payment.booking_id
+    for update;
+
+    if not found or v_booking_status <> 'pending' then
+      continue;
+    end if;
+
+    -- Lock seats and recheck their deadlines after acquiring locks.
+    perform 1
+    from public.booking_seats
+    where booking_id = v_payment.booking_id
+    for update;
+
+    if not exists (
+      select 1
+      from public.booking_seats
+      where booking_id = v_payment.booking_id
+        and status = 'held'
+    ) then
+      continue;
+    end if;
+
+    if exists (
+      select 1
+      from public.booking_seats
+      where booking_id = v_payment.booking_id
+        and status = 'held'
+        and hold_expires_at > now()
+    ) then
+      continue;
+    end if;
+
+    -- Expire the reservation, not the unresolved payment.
+    update public.bookings
+    set status = 'expired'
+    where id = v_payment.booking_id
+      and status = 'pending';
+
+    if not found then
+      continue;
+    end if;
+
+    update public.booking_seats
+    set
+      status = 'released',
+      released_at = coalesce(released_at, now()),
+      hold_expires_at = now()
+    where booking_id = v_payment.booking_id
+      and status = 'held';
+
+    -- An initiated payment without a CheckoutRequestID cannot be
+    -- correlated with the normal callback inbox. Preserve it for
+    -- manual reconciliation without declaring the payment failed.
+    if v_payment.checkout_request_id is null then
+      insert into public.booking_payment_reconciliation (
+        payment_id,
+        reason,
+        metadata
+      )
+      values (
+        v_payment.id,
+        'checkout_id_missing',
+        jsonb_build_object(
+          'amount', v_payment.amount,
+          'merchant_request_id', v_payment.merchant_request_id,
+          'initiation_started_at', v_payment.initiation_started_at,
+          'hold_expired_at', now()
+        )
+      )
+      on conflict (payment_id) do nothing;
+    end if;
+
+    v_expired_count := v_expired_count + 1;
+
+  end loop;
+
+  return v_expired_count;
+end;
+$$;
+
+
+-- Record a Safaricom callback before attempting payment settlement.
+-- Duplicate CheckoutRequestIDs never overwrite the original payload.
+create or replace function public.record_mpesa_callback(
+  p_checkout_request_id text,
+  p_callback_payload jsonb
+)
+returns text
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if nullif(trim(p_checkout_request_id), '') is null
+     or p_callback_payload is null
+     or jsonb_typeof(p_callback_payload) <> 'object'
+     or p_callback_payload->>'CheckoutRequestID' <> p_checkout_request_id
+     or not (p_callback_payload ? 'ResultCode') then
+    return 'invalid_callback';
+  end if;
+
+  insert into public.mpesa_callback_inbox (
+    checkout_request_id,
+    callback_payload
+  )
+  values (
+    p_checkout_request_id,
+    p_callback_payload
+  )
+  on conflict (checkout_request_id) do nothing;
+
+  if not found then
+    return 'duplicate';
+  end if;
+
+  return 'recorded';
+end;
+$$;
+
+
+-- Process one durable callback.
+-- A callback arriving before payment registration remains pending.
+create or replace function public.process_mpesa_callback(
+  p_checkout_request_id text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_inbox public.mpesa_callback_inbox%rowtype;
+  v_payload jsonb;
+  v_result_code integer;
+  v_result_desc text;
+  v_amount numeric;
+  v_receipt text;
+  v_amount_text text;
+  v_settlement text;
+begin
+  select *
+  into v_inbox
+  from public.mpesa_callback_inbox
+  where checkout_request_id = p_checkout_request_id
+  for update;
+
+  if not found then
+    return 'not_found';
+  end if;
+
+  if v_inbox.status = 'processed' then
+    return 'already_processed';
+  end if;
+
+  if v_inbox.status = 'needs_review' then
+    return 'needs_review';
+  end if;
+
+  update public.mpesa_callback_inbox
+  set
+    attempts = attempts + 1,
+    last_attempt_at = now(),
+    last_error = null
+  where checkout_request_id = p_checkout_request_id;
+
+  v_payload := v_inbox.callback_payload;
+
+  if v_payload->>'CheckoutRequestID' <> p_checkout_request_id
+     or coalesce(v_payload->>'ResultCode', '') !~ '^-?[0-9]+$' then
+    update public.mpesa_callback_inbox
+    set
+      status = 'needs_review',
+      last_error = 'Malformed callback fields'
+    where checkout_request_id = p_checkout_request_id;
+
+    return 'invalid_callback';
+  end if;
+
+  v_result_code := (v_payload->>'ResultCode')::integer;
+  v_result_desc := coalesce(v_payload->>'ResultDesc', 'Unknown');
+
+  -- Metadata must be an object containing an array of items.
+  -- Failed STK callbacks may legitimately omit CallbackMetadata.
+  if v_payload ? 'CallbackMetadata' then
+    if jsonb_typeof(v_payload->'CallbackMetadata') <> 'object'
+       or (
+         v_payload->'CallbackMetadata' ? 'Item'
+         and jsonb_typeof(
+           v_payload->'CallbackMetadata'->'Item'
+         ) <> 'array'
+       ) then
+      update public.mpesa_callback_inbox
+      set
+        status = 'needs_review',
+        settlement_result = 'invalid_callback',
+        last_error = 'Malformed callback metadata'
+      where checkout_request_id = p_checkout_request_id;
+
+      return 'invalid_callback';
+    end if;
+  end if;
+
+  select item->>'Value'
+  into v_amount_text
+  from jsonb_array_elements(
+    coalesce(v_payload->'CallbackMetadata'->'Item', '[]'::jsonb)
+  ) as item
+  where item->>'Name' = 'Amount'
+  limit 1;
+
+  if v_amount_text ~ '^[0-9]+(\.[0-9]+)?$' then
+    v_amount := v_amount_text::numeric;
+  else
+    v_amount := null;
+  end if;
+
+  select item->>'Value'
+  into v_receipt
+  from jsonb_array_elements(
+    coalesce(v_payload->'CallbackMetadata'->'Item', '[]'::jsonb)
+  ) as item
+  where item->>'Name' = 'MpesaReceiptNumber'
+  limit 1;
+
+  v_settlement := public.settle_booking_payment(
+    p_checkout_request_id,
+    v_result_code,
+    v_result_desc,
+    v_amount,
+    v_receipt,
+    v_payload
+  );
+
+  if v_settlement = 'not_found' then
+    -- Acceptance may not have persisted the CheckoutRequestID yet.
+    -- Keep the inbox row pending for another processing attempt.
+    update public.mpesa_callback_inbox
+    set last_error = 'Payment not registered yet'
+    where checkout_request_id = p_checkout_request_id;
+
+    return 'pending_payment_registration';
+  end if;
+
+  if v_settlement = 'validation_failed' then
+    update public.mpesa_callback_inbox
+    set
+      status = 'needs_review',
+      settlement_result = v_settlement,
+      last_error = 'Payment amount or receipt validation failed'
+    where checkout_request_id = p_checkout_request_id;
+
+    return 'needs_review';
+  end if;
+
+  update public.mpesa_callback_inbox
+  set
+    status = 'processed',
+    settlement_result = v_settlement,
+    processed_at = now(),
+    last_error = null
+  where checkout_request_id = p_checkout_request_id;
+
+  return v_settlement;
+
+exception
+  when others then
+    update public.mpesa_callback_inbox
+    set
+      attempts = attempts + 1,
+      last_attempt_at = now(),
+      last_error = left(sqlerrm, 1000)
+    where checkout_request_id = p_checkout_request_id;
+
+    return 'processing_error';
+end;
+$$;
+
+
+-- Retry callbacks that arrived before payment registration or whose
+-- previous processing attempt encountered a transient database error.
+create or replace function public.process_pending_mpesa_callbacks(
+  p_limit integer default 100
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_checkout_request_id text;
+  v_attempted integer := 0;
+begin
+  if p_limit is null or p_limit < 1 or p_limit > 1000 then
+    raise exception 'p_limit must be between 1 and 1000';
+  end if;
+
+  for v_checkout_request_id in
+    select checkout_request_id
+    from public.mpesa_callback_inbox
+    where status = 'pending'
+      and (
+        last_attempt_at is null
+        or last_attempt_at <= now() - interval '30 seconds'
+      )
+    order by received_at
+    for update skip locked
+    limit p_limit
+  loop
+    perform public.process_mpesa_callback(v_checkout_request_id);
+    v_attempted := v_attempted + 1;
+  end loop;
+
+  return v_attempted;
+end;
+$$;
+
+create or replace function public.release_expired_session_seats(
+  p_vehicle_session_id uuid
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_profile_id uuid;
+  v_released integer;
+begin
+  v_profile_id := public.get_current_profile_id();
+
+  if v_profile_id is null or not exists (
+    select 1
+    from public.actors a
+    where a.profile_id = v_profile_id
+      and a.type = 'PASSENGER'
+      and a.status = 'active'
+  ) then
+    raise exception 'Active passenger access required'
+      using errcode = '42501';
+  end if;
+
+  if not exists (
+    select 1
+    from public.vehicle_sessions vs
+    join public.vehicles v on v.id = vs.vehicle_id
+    where vs.id = p_vehicle_session_id
+      and vs.status = 'active'
+      and v.active is true
+  ) then
+    raise exception 'Active vehicle session not found'
+      using errcode = '22023';
+  end if;
+
+  update public.booking_seats
+  set
+    status = 'released',
+    released_at = coalesce(released_at, now()),
+    hold_expires_at = now()
+  where vehicle_session_id = p_vehicle_session_id
+    and status = 'held'
+    and hold_expires_at <= now();
+
+  get diagnostics v_released = row_count;
+  return v_released;
+end;
+$$;
