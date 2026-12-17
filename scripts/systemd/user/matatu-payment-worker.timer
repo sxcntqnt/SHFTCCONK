@@ -1,0 +1,14 @@
+
+[Unit]
+Description=Run Matatu Pulse payment recovery every 30 seconds
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Persistent=true
+Unit=matatu-payment-worker.service
+
+[Install]
+WantedBy=timers.target
+

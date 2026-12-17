@@ -214,3 +214,19 @@ revoke all on function
 grant execute on function
   public.expire_initiated_booking_payment_holds(integer)
   to app_backend;
+
+revoke all on function public.transition_booking_payment_reconciliation(
+  uuid, text, text, uuid, uuid
+) from public;
+
+grant execute on function public.transition_booking_payment_reconciliation(
+  uuid, text, text, uuid, uuid
+) to app_backend;
+
+revoke all on function
+  public.expire_initiated_booking_payment_holds(integer)
+  from public;
+
+grant execute on function
+  public.expire_initiated_booking_payment_holds(integer)
+  to app_backend;

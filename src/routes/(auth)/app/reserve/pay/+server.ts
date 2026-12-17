@@ -64,8 +64,11 @@ export const POST: RequestHandler = async ({
 
   const matatuId = body.matatuId
   const requestedSeats = body.seats
+  const idempotencyKey = body.idempotencyKey
 
   if (
+    typeof idempotencyKey !== "string" ||
+    !UUID_PATTERN.test(idempotencyKey) ||
     typeof matatuId !== "string" ||
     !UUID_PATTERN.test(matatuId) ||
     !Array.isArray(requestedSeats) ||
@@ -90,6 +93,9 @@ export const POST: RequestHandler = async ({
     paymentId: string
     amount: number
     phone: string
+    shouldInitiate: boolean
+    replayStatus?: string
+    replayCheckoutId?: string | null
   }
 
   try {
@@ -105,6 +111,77 @@ export const POST: RequestHandler = async ({
 
       if (!passenger) {
         throw new Error("PASSENGER_PROFILE_REQUIRED")
+      }
+
+      // Serialize submissions sharing the same idempotency key.
+      await tx`
+        select pg_advisory_xact_lock(
+          hashtextextended(${idempotencyKey}::text, 0)
+        )
+      `
+
+      // Check whether this payment attempt already exists.
+      const [existing] = await tx`
+        select
+          bp.id as payment_id,
+          bp.status as payment_status,
+          bp.checkout_request_id,
+          bp.amount,
+          b.id as booking_id,
+          b.vehicle_id,
+          b.passenger_actor_id,
+          coalesce(
+            array_agg(bs.seat_number order by bs.seat_number)
+              filter (where bs.id is not null),
+            '{}'::integer[]
+          ) as seats
+        from public.booking_payments bp
+        join public.bookings b
+          on b.id = bp.booking_id
+        left join public.booking_seats bs
+          on bs.booking_id = b.id
+        where bp.idempotency_key = ${idempotencyKey}::uuid
+        group by
+          bp.id,
+          bp.status,
+          bp.checkout_request_id,
+          bp.amount,
+          b.id,
+          b.vehicle_id,
+          b.passenger_actor_id
+        limit 1
+      `
+
+      if (existing) {
+        // Do not disclose or replay another passenger's payment.
+        if (existing.passenger_actor_id !== passenger.id) {
+          throw new Error("IDEMPOTENCY_KEY_CONFLICT")
+        }
+
+        const existingSeats = (existing.seats as number[])
+          .map(Number)
+          .sort((a, b) => a - b)
+
+        const requestedSorted = [...(requestedSeats as number[])].sort(
+          (a, b) => a - b,
+        )
+
+        if (
+          existing.vehicle_id !== matatuId ||
+          JSON.stringify(existingSeats) !== JSON.stringify(requestedSorted)
+        ) {
+          throw new Error("IDEMPOTENCY_KEY_CONFLICT")
+        }
+
+        return {
+          bookingId: existing.booking_id,
+          paymentId: existing.payment_id,
+          amount: Number(existing.amount),
+          phone: "",
+          shouldInitiate: false,
+          replayStatus: existing.payment_status,
+          replayCheckoutId: existing.checkout_request_id,
+        }
       }
 
       const [profile] = await tx`
@@ -226,13 +303,15 @@ export const POST: RequestHandler = async ({
           booking_id,
           amount,
           phone,
-          status
+          status,
+          idempotency_key
         )
         values (
           ${booking.id},
           ${amount},
           ${phone},
-          'pending'
+          'pending',
+          ${idempotencyKey}::uuid
         )
         returning id
       `
@@ -254,6 +333,7 @@ export const POST: RequestHandler = async ({
         paymentId: payment.id,
         amount,
         phone,
+        shouldInitiate: true,
       }
     })
   } catch (err) {
@@ -262,6 +342,13 @@ export const POST: RequestHandler = async ({
       typeof err === "object" && err !== null && "code" in err
         ? String(err.code)
         : ""
+
+    if (message === "IDEMPOTENCY_KEY_CONFLICT") {
+      return json(
+        { error: "idempotency_key_conflict" },
+        { status: 409 },
+      )
+    }
 
     if (dbCode === "23505") {
       return json({ error: "one_or_more_seats_unavailable" }, { status: 409 })
@@ -316,6 +403,63 @@ export const POST: RequestHandler = async ({
 
     logger.error("[reservation:post] Reservation creation failed:", err)
     return json({ error: "reservation_creation_failed" }, { status: 500 })
+  }
+
+  if (!reservation.shouldInitiate) {
+    logger.info("[reservation:post] Replayed payment submission", {
+      bookingId: reservation.bookingId,
+      paymentId: reservation.paymentId,
+      replayStatus: reservation.replayStatus,
+    })
+
+    if (reservation.replayStatus === "completed") {
+      return json({
+        ok: true,
+        status: "confirmed",
+        bookingId: reservation.bookingId,
+        paymentId: reservation.paymentId,
+        message: "This payment has already been confirmed.",
+      })
+    }
+
+    if (reservation.replayStatus === "failed") {
+      return json(
+        {
+          ok: false,
+          status: "failed",
+          bookingId: reservation.bookingId,
+          paymentId: reservation.paymentId,
+          message: "This payment attempt failed. Start a new payment attempt.",
+        },
+        { status: 409 },
+      )
+    }
+
+    if (reservation.replayCheckoutId) {
+      return json(
+        {
+          ok: true,
+          status: "accepted",
+          bookingId: reservation.bookingId,
+          paymentId: reservation.paymentId,
+          checkoutId: reservation.replayCheckoutId,
+          message: "This payment request was already sent. Check your phone.",
+        },
+        { status: 202 },
+      )
+    }
+
+    return json(
+      {
+        ok: false,
+        status: "unknown",
+        bookingId: reservation.bookingId,
+        paymentId: reservation.paymentId,
+        message:
+          "This payment attempt already exists, but its initiation outcome is not yet known. Do not submit another payment.",
+      },
+      { status: 202 },
+    )
   }
 
   // The database transaction has committed. Safaricom is called outside it.

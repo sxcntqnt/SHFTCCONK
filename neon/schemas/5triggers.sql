@@ -34,6 +34,13 @@ create trigger on_org_news_update
   for each row execute function public.handle_org_news_updated_at();
 
 
+
+create trigger audit_logs_immutable
+before update or delete on public.audit_logs
+for each row
+execute function public.prevent_audit_log_mutation();
+
+
 -- ═══════════════════════════════════════════════════════════
 -- B. AUDIT (permission change logging)
 -- ═══════════════════════════════════════════════════════════

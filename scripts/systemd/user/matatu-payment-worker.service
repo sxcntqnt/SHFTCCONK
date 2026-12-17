@@ -1,0 +1,15 @@
+
+[Unit]
+Description=Matatu Pulse M-Pesa Payment Recovery Worker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/FLTM/SHFTCCONK
+EnvironmentFile=%h/FLTM/SHFTCCONK/.env
+ExecStart=/usr/bin/node scripts/payments/worker.mjs
+TimeoutStartSec=25
+NoNewPrivileges=true
+PrivateTmp=true
+

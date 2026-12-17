@@ -258,7 +258,7 @@ create table bookings (
 
 
 -- Individual Journey Pass seat allocations.
-create table booking_seats (
+create table if not exists public.booking_seats (
   id uuid primary key default gen_random_uuid(),
 
   booking_id uuid not null,
@@ -276,17 +276,18 @@ create table booking_seats (
   released_at timestamptz,
 
   foreign key (booking_id, vehicle_session_id)
-    references bookings(id, vehicle_session_id)
+    references public.bookings(id, vehicle_session_id)
     on delete restrict,
 
   unique (booking_id, seat_number)
 );
 
 -- Booking payment attempts (Safaricom STK Push)
-create table booking_payments (
+create table public.booking_payments (
   id uuid primary key default gen_random_uuid(),
-  booking_id uuid not null references bookings(id) on delete restrict,
+  booking_id uuid not null references public.bookings(id) on delete restrict,
 
+  idempotency_key uuid,
   checkout_request_id text unique,
   merchant_request_id text,
 
@@ -612,3 +613,54 @@ create table if not exists public.geofences (
 alter table public.geofences
   add constraint geofence_personal_needs_profile check (scope != 'personal' or profile_id is not null),
   add constraint geofence_org_needs_org check (scope != 'org' or org_id is not null);
+
+create table if not exists public.mpesa_callback_inbox (
+  checkout_request_id text primary key,
+  callback_payload jsonb not null,
+
+  status text not null default 'pending'
+    check (status in ('pending', 'processed', 'needs_review')),
+
+  settlement_result text,
+  attempts integer not null default 0
+    check (attempts >= 0),
+
+  received_at timestamptz not null default now(),
+  last_attempt_at timestamptz,
+  processed_at timestamptz,
+  last_error text
+);
+
+create table if not exists public.booking_payment_reconciliation (
+  id uuid primary key default gen_random_uuid(),
+
+  payment_id uuid not null
+    references public.booking_payments(id) on delete cascade,
+
+  reason text not null
+    check (reason in (
+      'checkout_id_missing',
+      'payment_received_for_inactive_booking'
+    )),
+
+  status text not null default 'pending'
+    check (status in (
+      'pending',
+      'investigating',
+      'resolved',
+      'unrecoverable'
+    )),
+
+  attempts integer not null default 0
+    check (attempts >= 0),
+
+  last_error text,
+  metadata jsonb not null default '{}'::jsonb,
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  resolved_at timestamptz,
+
+  constraint booking_payment_reconciliation_payment_id_key
+    unique (payment_id)
+);

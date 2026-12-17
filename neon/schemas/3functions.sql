@@ -1885,3 +1885,160 @@ begin
   return v_released;
 end;
 $$;
+
+-- ============================================================
+-- M-PESA RECONCILIATION DLQ: CONTROLLED ADMIN LIFECYCLE
+-- ============================================================
+
+create or replace function public.prevent_audit_log_mutation()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  raise exception 'Audit log records are immutable';
+end;
+$$;
+
+create or replace function public.transition_booking_payment_reconciliation(
+  p_reconciliation_id uuid,
+  p_action text,
+  p_note text,
+  p_actor_id uuid,
+  p_profile_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+set row_security = off
+as $$
+declare
+  v_record public.booking_payment_reconciliation%rowtype;
+  v_new_status text;
+  v_event_type text;
+begin
+  -- Mandatory, bounded investigation note.
+  if p_note is null or length(btrim(p_note)) = 0 then
+    raise exception 'An investigation note is required'
+      using errcode = '22023';
+  end if;
+
+  if length(p_note) > 4000 then
+    raise exception 'Investigation note cannot exceed 4000 characters'
+      using errcode = '22023';
+  end if;
+
+  -- Ensure the supplied profile matches the authenticated session profile.
+  if p_profile_id is distinct from public.get_current_profile_id() then
+    raise exception 'Authenticated profile mismatch'
+      using errcode = '42501';
+  end if;
+
+  -- The actor must be an active SUPER_ADMIN belonging to
+  -- the authenticated profile supplied by the trusted server.
+  if not exists (
+    select 1
+    from public.actors a
+    where a.id = p_actor_id
+      and a.profile_id = p_profile_id
+      and a.type = 'SUPER_ADMIN'
+      and a.status = 'active'
+  ) then
+    raise exception 'Active SUPER_ADMIN context required'
+      using errcode = '42501';
+  end if;
+
+  -- Serialize concurrent attempts against this exception.
+  select *
+  into v_record
+  from public.booking_payment_reconciliation
+  where id = p_reconciliation_id
+  for update;
+
+  if not found then
+    raise exception 'Reconciliation record not found'
+      using errcode = 'P0002';
+  end if;
+
+  case p_action
+    when 'claim' then
+      if v_record.status <> 'pending' then
+        raise exception 'Only pending records can be claimed'
+          using errcode = '55000';
+      end if;
+
+      v_new_status := 'investigating';
+      v_event_type := 'MPESA_RECONCILIATION_CLAIMED';
+
+    when 'resolve' then
+      if v_record.status <> 'investigating' then
+        raise exception 'Only investigating records can be resolved'
+          using errcode = '55000';
+      end if;
+
+      v_new_status := 'resolved';
+      v_event_type := 'MPESA_RECONCILIATION_RESOLVED';
+
+    when 'unrecoverable' then
+      if v_record.status <> 'investigating' then
+        raise exception 'Only investigating records can be marked unrecoverable'
+          using errcode = '55000';
+      end if;
+
+      v_new_status := 'unrecoverable';
+      v_event_type := 'MPESA_RECONCILIATION_UNRECOVERABLE';
+
+    else
+      raise exception 'Unsupported reconciliation action'
+        using errcode = '22023';
+  end case;
+
+  -- This update is intentionally restricted to the DLQ row.
+  -- It does not settle payments, confirm bookings, or touch seats.
+  update public.booking_payment_reconciliation
+  set
+    status = v_new_status,
+    updated_at = now(),
+    resolved_at = case
+      when v_new_status in ('resolved', 'unrecoverable') then now()
+      else null
+    end
+  where id = p_reconciliation_id;
+
+  -- The audit insert and state transition share this transaction.
+  insert into public.audit_logs (
+    event_type,
+    actor_id,
+    profile_id,
+    performed_by,
+    target_table,
+    target_id,
+    details
+  )
+  values (
+    v_event_type,
+    p_actor_id,
+    p_profile_id,
+    p_profile_id,
+    'booking_payment_reconciliation',
+    p_reconciliation_id,
+    jsonb_build_object(
+      'payment_id', v_record.payment_id,
+      'reason', v_record.reason,
+      'previous_status', v_record.status,
+      'new_status', v_new_status,
+      'note', btrim(p_note),
+      'recorded_at', now()
+    )
+  );
+
+  return jsonb_build_object(
+    'success', true,
+    'reconciliation_id', p_reconciliation_id,
+    'previous_status', v_record.status,
+    'status', v_new_status
+  );
+end;
+$$;
+

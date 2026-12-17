@@ -12,10 +12,17 @@
     | "confirmed"
     | "expired_pending_payment"
     | "reconciliation_required"
+    | "reconciliation_unrecoverable"
     | "unknown_initiation"
     | "error"
 
   const HOLD_DURATION_MS = 60_000
+  const POLLABLE_UI_STATES: ReadonlySet<ReservationUiState> = new Set([
+    "prompt_sent",
+    "unknown_initiation",
+    "expired_pending_payment",
+    "reconciliation_required",
+  ])
 
   let { data }: { data: PageData } = $props()
 
@@ -49,6 +56,37 @@
 
   let clockTimer: ReturnType<typeof setInterval> | null = null
   let autoExpireTimer: ReturnType<typeof setTimeout> | null = null
+
+  let paymentStatusInterval: ReturnType<typeof setInterval> | undefined
+  let isRefreshingPaymentStatus = false
+
+  function shouldPollPaymentStatus(): boolean {
+    return Boolean(paymentId) && POLLABLE_UI_STATES.has(uiState)
+  }
+
+  function stopPaymentStatusPolling() {
+    if (paymentStatusInterval) {
+      clearInterval(paymentStatusInterval)
+      paymentStatusInterval = undefined
+    }
+  }
+
+  function startPaymentStatusPolling() {
+    stopPaymentStatusPolling()
+
+    if (!shouldPollPaymentStatus()) return
+
+    void refreshPaymentStatus()
+
+    paymentStatusInterval = setInterval(async () => {
+      if (!shouldPollPaymentStatus()) {
+        stopPaymentStatusPolling()
+        return
+      }
+
+      await refreshPaymentStatus()
+    }, 5000)
+  }
 
   function clearHoldTimers() {
     if (clockTimer) {
@@ -85,6 +123,7 @@
       uiState = "expired_pending_payment"
       message =
         "Hold window elapsed — seats released; payment may still be pending on your phone."
+      startPaymentStatusPolling()
     }
   }
 
@@ -134,7 +173,8 @@
       confirmedSeats = sampleSeats
       uiState = "confirmed"
       checkoutId = "ws_CO_16122026220400004"
-      message = "Payment confirmed before hold expiry. Your seats are locked in."
+      message =
+        "Payment confirmed before hold expiry. Your seats are locked in."
     } else if (scenario === "5_callback_after_expiry") {
       clearHoldTimers()
       holdExpiresAt = null
@@ -159,7 +199,11 @@
   // ── Seat actions ──────────────────────────────────────────────────────────
   function toggleSeat(n: number) {
     if (uiState === "prompt_sent" || uiState === "confirmed") return
-    if (uiState === "expired_pending_payment" || uiState === "reconciliation_required") {
+    if (
+      uiState === "expired_pending_payment" ||
+      uiState === "reconciliation_required" ||
+      uiState === "reconciliation_unrecoverable"
+    ) {
       uiState = "idle"
       message = ""
     }
@@ -223,10 +267,19 @@
   }
 
   // ── M-Pesa payment ────────────────────────────────────────────────────────
-
   async function payWithMpesa() {
     processing = true
-    const attemptedSeats = [...selectedSeats]
+    const attemptedSeats = [...selectedSeats].sort((a, b) => a - b)
+
+    const storageKey =
+      `reservation-payment:${matatu.id}:${attemptedSeats.join(",")}`
+
+    let idempotencyKey = sessionStorage.getItem(storageKey)
+
+    if (!idempotencyKey) {
+      idempotencyKey = crypto.randomUUID()
+      sessionStorage.setItem(storageKey, idempotencyKey)
+    }
 
     try {
       const res = await fetch("/app/reserve/pay", {
@@ -235,12 +288,15 @@
         body: JSON.stringify({
           matatuId: matatu.id,
           seats: attemptedSeats,
+          idempotencyKey,
         }),
       })
 
       const result = await res.json()
-      bookingId = typeof result.bookingId === "string" ? result.bookingId : bookingId
-      paymentId = typeof result.paymentId === "string" ? result.paymentId : paymentId
+      bookingId =
+        typeof result.bookingId === "string" ? result.bookingId : bookingId
+      paymentId =
+        typeof result.paymentId === "string" ? result.paymentId : paymentId
       checkoutId =
         typeof result.checkoutId === "string"
           ? result.checkoutId
@@ -248,7 +304,17 @@
             ? result.checkout_request_id
             : checkoutId
 
-      if (result.status === "accepted") {
+      if (result.status === "confirmed") {
+        sessionStorage.removeItem(storageKey)
+        clearHoldTimers()
+        holdExpiresAt = null
+        heldSeats = []
+        confirmedSeats = attemptedSeats
+        uiState = "confirmed"
+        message = result.message || "Payment already confirmed."
+        showModal = false
+        stopPaymentStatusPolling()
+      } else if (result.status === "accepted") {
         heldSeats = attemptedSeats
         confirmedSeats = []
         uiState = "prompt_sent"
@@ -257,6 +323,7 @@
           result.message ||
           "M-Pesa prompt sent. Complete the payment on your phone. Waiting for confirmation."
         showModal = false
+        startPaymentStatusPolling()
       } else if (
         result.status === "accepted_but_expired" ||
         result.status === "accepted_pending_reconciliation"
@@ -269,6 +336,7 @@
           result.message ||
           "Safaricom received the request, but the reservation needs reconciliation. Do not pay again yet."
         showModal = false
+        startPaymentStatusPolling()
       } else if (result.status === "unknown") {
         heldSeats = attemptedSeats
         uiState = "unknown_initiation"
@@ -276,7 +344,15 @@
           result.message ||
           "We could not confirm whether the payment request reached Safaricom. Do not retry yet."
         showModal = false
+        startPaymentStatusPolling()
       } else {
+        if (
+          result.status === "failed" ||
+          result.error === "mpesa_initiation_rejected" ||
+          result.error === "one_or_more_seats_unavailable"
+        ) {
+          sessionStorage.removeItem(storageKey)
+        }
         clearHoldTimers()
         holdExpiresAt = null
         heldSeats = []
@@ -285,17 +361,104 @@
           result.message ||
           result.error ||
           "Payment initiation failed. Please try again."
+        stopPaymentStatusPolling()
       }
     } catch {
       uiState = "unknown_initiation"
       message =
         "Network error. Check your payment status before attempting another payment."
       showModal = false
+      startPaymentStatusPolling()
     } finally {
       processing = false
     }
   }
 
+  async function refreshPaymentStatus() {
+    if (!paymentId || isRefreshingPaymentStatus) return
+
+    isRefreshingPaymentStatus = true
+
+    try {
+      const res = await fetch(
+        `/app/reserve/pay/status?paymentId=${encodeURIComponent(paymentId)}`,
+        { cache: "no-store" },
+      )
+
+      if (!res.ok) return
+
+      const result = await res.json()
+      let nextState: ReservationUiState | null = null
+
+      if (result.status === "confirmed") {
+        clearHoldTimers()
+        holdExpiresAt = null
+        confirmedSeats = Array.isArray(result.confirmedSeats)
+          ? result.confirmedSeats
+          : []
+        heldSeats = []
+        nextState = "confirmed"
+        message = result.receipt
+          ? `Payment confirmed. M-Pesa receipt: ${result.receipt}`
+          : "Payment confirmed successfully."
+      } else if (result.status === "failed") {
+        clearHoldTimers()
+        holdExpiresAt = null
+        heldSeats = []
+        nextState = "error"
+        message =
+          result.resultDescription ||
+          "The payment was unsuccessful."
+      } else if (result.status === "reconciliation_unrecoverable") {
+        clearHoldTimers()
+        holdExpiresAt = null
+        heldSeats = []
+        nextState = "reconciliation_unrecoverable"
+        message =
+          result.message ||
+          "Payment could not be automatically reconciled. Please contact support with your reference IDs and do not pay again."
+      } else if (result.status === "reconciliation_required") {
+        nextState = "reconciliation_required"
+        message =
+          result.message ||
+          "Your payment requires reconciliation. Please do not submit another payment."
+      } else if (result.status === "expired_pending_payment") {
+        clearHoldTimers()
+        holdExpiresAt = null
+        heldSeats = []
+        nextState = "expired_pending_payment"
+        message =
+          result.message ||
+          "Hold window elapsed — seats released; payment may still be pending."
+      } else if (result.status === "accepted") {
+        nextState = "prompt_sent"
+        message =
+          result.message ||
+          "Safaricom received your payment request. Waiting for confirmation."
+      } else if (result.status === "unknown") {
+        nextState = "unknown_initiation"
+        message =
+          result.message ||
+          "The initiation outcome is still unknown. Do not submit another payment."
+      }
+
+      if (!nextState) return
+
+      uiState = nextState
+
+      if (
+        nextState === "confirmed" ||
+        nextState === "error" ||
+        nextState === "reconciliation_unrecoverable"
+      ) {
+        stopPaymentStatusPolling()
+      }
+    } catch (err) {
+      console.warn("[reservation] Payment status check failed:", err)
+    } finally {
+      isRefreshingPaymentStatus = false
+    }
+  }
   // ── Entrance animation ─────────────────────────────────────────────────────
   onMount(() => {
     const tl = gsap.timeline({ defaults: { ease: "power3.out" } })
@@ -338,6 +501,7 @@
 
   onDestroy(() => {
     clearHoldTimers()
+    stopPaymentStatusPolling()
   })
 </script>
 
@@ -410,31 +574,34 @@
         <span class="dev-label">DEV UI State Preview</span>
         <div class="dev-buttons">
           <button type="button" onclick={() => applyScenario("1_unexpired_hold")}>
-            1. Hold Active
+1. Hold Active
           </button>
           <button type="button" onclick={() => applyScenario("2_expired_hold")}>
-            2. Expired Hold
+2. Expired Hold
           </button>
-          <button type="button" onclick={() => applyScenario("3_idempotent_worker")}>
-            3. Worker x2
+          <button
+            type="button"
+            onclick={() => applyScenario("3_idempotent_worker")}
+          >
+3. Worker x2
           </button>
           <button
             type="button"
             onclick={() => applyScenario("4_callback_before_expiry")}
           >
-            4. Paid Pre-Expiry
+4. Paid Pre-Expiry
           </button>
           <button
             type="button"
             onclick={() => applyScenario("5_callback_after_expiry")}
           >
-            5. Paid Post-Expiry
+5. Paid Post-Expiry
           </button>
           <button
             type="button"
             onclick={() => applyScenario("6_race_late_acceptance")}
           >
-            6. Race / Late ID
+6. Race / Late ID
           </button>
         </div>
       </div>
@@ -554,6 +721,7 @@
           uiState === "prompt_sent"}
         class:page-message-warn={uiState === "expired_pending_payment" ||
           uiState === "reconciliation_required" ||
+          uiState === "reconciliation_unrecoverable" ||
           uiState === "unknown_initiation"}
       >
         <div class="msg-main">{message}</div>
@@ -631,7 +799,16 @@
         <button class="btn-cancel" onclick={closeModal} disabled={processing}>
           Cancel
         </button>
-        <button class="btn-mpesa" onclick={payWithMpesa} disabled={processing}>
+        <button
+          class="btn-mpesa"
+          onclick={payWithMpesa}
+          disabled={processing ||
+            uiState === "unknown_initiation" ||
+            uiState === "reconciliation_required" ||
+            uiState === "reconciliation_unrecoverable" ||
+            uiState === "prompt_sent" ||
+            uiState === "confirmed"}
+        >
           {#if processing}
             <span class="spin"></span> Processing…
           {:else}
@@ -642,7 +819,6 @@
     </div>
   </div>
 {/if}
-
 <style>
   /* ── Page ── */
   .page {
