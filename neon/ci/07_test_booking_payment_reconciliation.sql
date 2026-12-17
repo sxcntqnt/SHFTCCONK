@@ -1,28 +1,296 @@
-.rw----r-- root root 1.1 KB Tue Dec 23 23:54:23 2025 analytics_docs.md
-drwxr-xr-x root root 4.0 KB Wed Dec 16 16:34:48 2026 build
-.rwx---r-x root root 732 B  Tue Dec 23 23:54:23 2025 checks.sh
-.rw----r-- root root  13 KB Wed Apr 29 02:03:42 2026 database_migration.sql
-.rw----r-- root root 1.0 KB Wed Apr 29 02:03:42 2026 Dockerfile
-.rw----r-- root root 2.9 KB Tue Dec 23 23:54:23 2025 email_docs.md
-.rw----r-- root root 1.0 KB Tue Dec 23 23:54:23 2025 LICENSE
-drwx---r-x root root 140 B  Wed Dec 16 16:46:54 2026 neon
-drwx---r-x root root 4.0 KB Sun Dec 13 15:37:53 2026 node_modules
-.rw----r-- root root 4.3 KB Sat Dec 12 12:00:55 2026 package.json
-.rw----r-- root root 347 KB Sat Dec 12 12:00:55 2026 pnpm-lock.yaml
-.rw----r-- root root 133 B  Sat Dec  5 16:34:58 2026 pnpm-workspace.yaml
-.rw----r-- root root  69 B  Tue Dec 23 23:54:23 2025 postcss.config.js
-.rw----r-- root root 8.0 KB Wed Apr 29 02:03:42 2026 posthog-setup-report.md
-.rw-r--r-- root root 761 B  Sun Dec 13 14:04:00 2026 README.md
-drwx---r-x root root 104 B  Sat Dec 12 12:00:55 2026 scripts
-.rw-r--r-- root root 221 B  Sun Dec 13 14:04:00 2026 SECURITY.md
-drwx---r-x root root 4.0 KB Wed Apr 29 02:03:42 2026 skene-context
-drwx---r-x root root 4.0 KB Sun Dec 13 23:03:15 2026 src
-drwx---r-x root root  10 B  Thu May 28 15:30:04 2026 state
-drwx---r-x root root 4.0 KB Mon Dec 14 22:48:07 2026 static
-.rw----r-- root root  24 KB Wed Apr 29 02:03:42 2026 Strat.md
-drwx---r-x root root 118 B  Mon Jul  6 23:01:11 2026 supabase
-.rw----r-- root root 889 B  Sat Dec  5 19:25:55 2026 svelte.config.js
-.rw----r-- root root 1.6 KB Wed Apr 29 02:03:44 2026 tailwind.config.js
-drwx---r-x root root 190 B  Sat Dec 12 12:00:55 2026 tests
-.rw----r-- root root 721 B  Tue Dec 23 23:54:23 2025 tsconfig.json
-.rw----r-- root root 2.2 KB Fri Dec 11 22:31:06 2026 vite.config.ts
+
+-- neon/ci/07_test_booking_payment_reconciliation.sql
+-- Tests expiry and reconciliation of initiated booking payments.
+
+BEGIN;
+
+SELECT plan(18);
+
+-- ---------------------------------------------------------
+-- 1. Fixtures
+-- ---------------------------------------------------------
+
+INSERT INTO vehicles (
+  id,
+  reg_number,
+  active
+) VALUES (
+  '71000000-0000-0000-0000-000000000001',
+  'RECON-TEST-001',
+  true
+);
+
+INSERT INTO vehicle_sessions (
+  id,
+  vehicle_id,
+  status,
+  journey_pass_amount
+) VALUES (
+  '72000000-0000-0000-0000-000000000001',
+  '71000000-0000-0000-0000-000000000001',
+  'active',
+  100
+);
+
+INSERT INTO bookings (
+  id,
+  vehicle_id,
+  vehicle_session_id,
+  status,
+  fare
+) VALUES
+(
+  '73000000-0000-0000-0000-000000000001',
+  '71000000-0000-0000-0000-000000000001',
+  '72000000-0000-0000-0000-000000000001',
+  'pending',
+  100
+),
+(
+  '73000000-0000-0000-0000-000000000002',
+  '71000000-0000-0000-0000-000000000001',
+  '72000000-0000-0000-0000-000000000001',
+  'pending',
+  100
+),
+(
+  '73000000-0000-0000-0000-000000000003',
+  '71000000-0000-0000-0000-000000000001',
+  '72000000-0000-0000-0000-000000000001',
+  'pending',
+  100
+);
+
+INSERT INTO booking_seats (
+  booking_id,
+  vehicle_session_id,
+  seat_number,
+  status,
+  hold_expires_at
+) VALUES
+(
+  '73000000-0000-0000-0000-000000000001',
+  '72000000-0000-0000-0000-000000000001',
+  1,
+  'held',
+  now() - interval '5 minutes'
+),
+(
+  '73000000-0000-0000-0000-000000000002',
+  '72000000-0000-0000-0000-000000000001',
+  2,
+  'held',
+  now() - interval '5 minutes'
+),
+(
+  '73000000-0000-0000-0000-000000000003',
+  '72000000-0000-0000-0000-000000000001',
+  3,
+  'held',
+  now() + interval '30 minutes'
+);
+
+INSERT INTO booking_payments (
+  id,
+  booking_id,
+  checkout_request_id,
+  merchant_request_id,
+  amount,
+  phone,
+  initiation_started_at,
+  status
+) VALUES
+(
+  '74000000-0000-0000-0000-000000000001',
+  '73000000-0000-0000-0000-000000000001',
+  NULL,
+  'RECON-MERCHANT-001',
+  100,
+  '254700000001',
+  now() - interval '10 minutes',
+  'pending'
+),
+(
+  '74000000-0000-0000-0000-000000000002',
+  '73000000-0000-0000-0000-000000000002',
+  'RECON-CHECKOUT-002',
+  'RECON-MERCHANT-002',
+  100,
+  '254700000002',
+  now() - interval '10 minutes',
+  'pending'
+),
+(
+  '74000000-0000-0000-0000-000000000003',
+  '73000000-0000-0000-0000-000000000003',
+  NULL,
+  'RECON-MERCHANT-003',
+  100,
+  '254700000003',
+  now() - interval '10 minutes',
+  'pending'
+);
+
+-- ---------------------------------------------------------
+-- 2. Execute through the intended application role
+-- ---------------------------------------------------------
+
+SET ROLE app_backend;
+
+SELECT is(
+  public.expire_initiated_booking_payment_holds(100),
+  2,
+  'Expires exactly the two bookings with expired seat holds'
+);
+
+RESET ROLE;
+
+-- ---------------------------------------------------------
+-- 3. Missing CheckoutRequestID
+-- ---------------------------------------------------------
+
+SELECT is(
+  (SELECT status FROM bookings
+   WHERE id = '73000000-0000-0000-0000-000000000001'),
+  'expired',
+  'Booking with missing checkout ID is expired'
+);
+
+SELECT is(
+  (SELECT status FROM booking_seats
+   WHERE booking_id = '73000000-0000-0000-0000-000000000001'),
+  'released',
+  'Seat with missing checkout ID is released'
+);
+
+SELECT is(
+  (SELECT status FROM booking_payments
+   WHERE id = '74000000-0000-0000-0000-000000000001'),
+  'pending',
+  'Payment with missing checkout ID remains pending'
+);
+
+SELECT is(
+  (SELECT count(*) FROM booking_payment_reconciliation
+   WHERE payment_id = '74000000-0000-0000-0000-000000000001'),
+  1::bigint,
+  'Missing checkout ID creates one reconciliation record'
+);
+
+SELECT is(
+  (SELECT reason FROM booking_payment_reconciliation
+   WHERE payment_id = '74000000-0000-0000-0000-000000000001'),
+  'checkout_id_missing',
+  'Reconciliation record has the expected reason'
+);
+
+SELECT is(
+  (
+    SELECT (metadata->>'amount')::numeric
+    FROM booking_payment_reconciliation
+    WHERE payment_id = '74000000-0000-0000-0000-000000000001'
+  ),
+  100::numeric,
+  'Reconciliation metadata preserves the payment amount'
+);
+
+SELECT is(
+  (
+    SELECT metadata->>'merchant_request_id'
+    FROM booking_payment_reconciliation
+    WHERE payment_id = '74000000-0000-0000-0000-000000000001'
+  ),
+  'RECON-MERCHANT-001',
+  'Reconciliation metadata preserves the merchant request ID'
+);
+
+SELECT ok(
+  (
+    SELECT metadata ? 'hold_expired_at'
+    FROM booking_payment_reconciliation
+    WHERE payment_id = '74000000-0000-0000-0000-000000000001'
+  ),
+  'Reconciliation metadata records when the hold expired'
+);
+
+-- ---------------------------------------------------------
+-- 4. Known CheckoutRequestID
+-- ---------------------------------------------------------
+
+SELECT is(
+  (SELECT status FROM bookings
+   WHERE id = '73000000-0000-0000-0000-000000000002'),
+  'expired',
+  'Booking with known checkout ID is expired'
+);
+
+SELECT is(
+  (SELECT status FROM booking_seats
+   WHERE booking_id = '73000000-0000-0000-0000-000000000002'),
+  'released',
+  'Seat with known checkout ID is released'
+);
+
+SELECT is(
+  (SELECT status FROM booking_payments
+   WHERE id = '74000000-0000-0000-0000-000000000002'),
+  'pending',
+  'Payment with known checkout ID remains pending'
+);
+
+SELECT is(
+  (SELECT count(*) FROM booking_payment_reconciliation
+   WHERE payment_id = '74000000-0000-0000-0000-000000000002'),
+  0::bigint,
+  'Known checkout ID does not create a reconciliation record'
+);
+
+-- ---------------------------------------------------------
+-- 5. Unexpired hold
+-- ---------------------------------------------------------
+
+SELECT is(
+  (SELECT status FROM bookings
+   WHERE id = '73000000-0000-0000-0000-000000000003'),
+  'pending',
+  'Booking with an unexpired hold remains pending'
+);
+
+SELECT is(
+  (SELECT status FROM booking_seats
+   WHERE booking_id = '73000000-0000-0000-0000-000000000003'),
+  'held',
+  'Seat with an unexpired hold remains held'
+);
+
+SELECT is(
+  (SELECT status FROM booking_payments
+   WHERE id = '74000000-0000-0000-0000-000000000003'),
+  'pending',
+  'Payment with an unexpired hold remains pending'
+);
+
+SELECT is(
+  (SELECT count(*) FROM booking_payment_reconciliation
+   WHERE payment_id = '74000000-0000-0000-0000-000000000003'),
+  0::bigint,
+  'Unexpired hold does not create a reconciliation record'
+);
+
+-- ---------------------------------------------------------
+-- 6. Idempotency
+-- ---------------------------------------------------------
+
+SET ROLE app_backend;
+
+SELECT is(
+  public.expire_initiated_booking_payment_holds(100),
+  0,
+  'Running expiry again does not process the same payments'
+);
+
+RESET ROLE;
+
+SELECT * FROM finish();
+
+ROLLBACK;

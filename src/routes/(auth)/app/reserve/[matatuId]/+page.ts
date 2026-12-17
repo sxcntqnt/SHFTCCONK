@@ -18,7 +18,7 @@ export const load: PageLoad = async ({ data, params }) => {
         id: data.vehicleId,
         regNumber: data.regNumber,
         capacity,
-        pricePerSeat: (config as any)?.pricePerSeat ?? 30,
+        pricePerSeat: Number(data.pricePerSeat),
         status: "On Route",
         occupancy: data.occupancy,
       },

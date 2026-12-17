@@ -1,22 +1,11 @@
-<!-- src/routes/(app)/tracking/+page.svelte -->
+
 <script lang="ts">
+  import type { PageData } from "./$types"
   import { onMount, onDestroy } from "svelte"
   import { writable, get } from "svelte/store"
   import { browser } from "$app/environment"
   import DuckDBTileProvider from "$lib/map/components/MapCache.svelte"
-  import { getUserLocation } from "$lib/map/services/geolocation"
   import gsap from "gsap"
-
-  // ── Types ──────────────────────────────────────────────────────────────────
-
-  type MatatuData = {
-    matatuId: string
-    hex: string
-    lat: number
-    lng: number
-    k: number
-    protomapsKey?: string
-  }
 
   type ReservedMatatu = {
     matatuId: string
@@ -33,22 +22,18 @@
     currentIndex: number
   }
 
-  // ── Props ──────────────────────────────────────────────────────────────────
-
   let {
     data,
     reservedMatatus = [],
   }: {
-    data: MatatuData
+    data: PageData
     reservedMatatus?: ReservedMatatu[]
   } = $props()
 
-  // ── Marker store ───────────────────────────────────────────────────────────
+  // Live vehicle markers
+  const markers = writable<FleetMarker[]>([])
 
-  let markers = writable<FleetMarker[]>([])
-
-  // ── Kalman filter ──────────────────────────────────────────────────────────
-
+  // Kalman filter
   const K = 0.5
 
   function kalmanUpdate(
@@ -61,24 +46,24 @@
     }
   }
 
-  // ── GSAP route animation ───────────────────────────────────────────────────
-
+  // Route animation
   function animateAlongRoute(
     marker: FleetMarker,
     route: { lat: number; lng: number }[],
   ) {
-    if (!route.length) return
+    if (route.length < 2) return
+
     const nextIndex = (marker.currentIndex + 1) % route.length
-    const end = route[nextIndex]
+    const destination = route[nextIndex]
 
     gsap.to(marker.coords, {
-      lat: end.lat,
-      lng: end.lng,
+      lat: destination.lat,
+      lng: destination.lng,
       duration: 4.5,
       ease: "power1.inOut",
       onUpdate: () => {
         markers.update((list) =>
-          list.map((m) => (m.id === marker.id ? { ...m } : m)),
+          list.map((item) => (item.id === marker.id ? { ...item } : item)),
         )
       },
       onComplete: () => {
@@ -88,51 +73,59 @@
     })
   }
 
-  // ── SSE live position streams ──────────────────────────────────────────────
-
+  // SSE live position streams
   let eventSources: EventSource[] = []
 
   function connectLiveStreams() {
-    if (!reservedMatatus.length) return
+    if (!browser || !reservedMatatus.length) return
 
-    for (const m of reservedMatatus) {
-      const source = new EventSource(`/api/matatu/live/stream/${m.matatuId}`)
+    for (const matatu of reservedMatatus) {
+      const source = new EventSource(
+        `/api/matatu/live/stream/${matatu.matatuId}`,
+      )
 
       source.onmessage = (event) => {
         try {
-          const pos: { lat: number; lng: number } = JSON.parse(event.data)
+          const position: { lat: number; lng: number } = JSON.parse(event.data)
 
           markers.update((list) => {
-            const existing = list.find((x) => x.id === m.matatuId)
+            const existing = list.find(
+              (marker) => marker.id === matatu.matatuId,
+            )
 
             if (!existing) {
-              const startPos = m.routePolyline[0] ?? {
+              const startPosition = matatu.routePolyline[0] ?? {
                 lat: -1.2921,
                 lng: 36.8219,
               }
+
               const newMarker: FleetMarker = {
-                id: m.matatuId,
-                label: `${m.saccoName} (${m.routeNumber})`,
-                coords: { ...startPos },
+                id: matatu.matatuId,
+                label: `${matatu.saccoName} (${matatu.routeNumber})`,
+                coords: { ...startPosition },
                 iconUrl: "/icons/matatu.png",
                 currentIndex: 0,
               }
+
               list.push(newMarker)
-              animateAlongRoute(newMarker, m.routePolyline)
+              animateAlongRoute(newMarker, matatu.routePolyline)
             } else {
-              existing.coords = kalmanUpdate(pos, existing.coords)
+              existing.coords = kalmanUpdate(position, existing.coords)
             }
 
             return [...list]
           })
         } catch (err) {
-          console.error(`[tracking] Parse error for ${m.matatuId}:`, err)
+          console.error(
+            `[tracking] Parse error for ${matatu.matatuId}:`,
+            err,
+          )
         }
       }
 
       source.onerror = () => {
         console.warn(
-          `[tracking] SSE error for ${m.matatuId}, browser will reconnect`,
+          `[tracking] SSE error for ${matatu.matatuId}; browser will reconnect`,
         )
       }
 
@@ -141,156 +134,191 @@
   }
 
   function disconnectLiveStreams() {
-    for (const source of eventSources) source.close()
+    for (const source of eventSources) {
+      source.close()
+    }
+
     eventSources = []
   }
 
-  // ── Map centre + auto-zoom ─────────────────────────────────────────────────
-
+  // Map centre and auto-zoom
   let mapCenter = $state(
-    reservedMatatus[0]?.routePolyline[0] ?? { lat: -1.2921, lng: 36.8219 },
+    reservedMatatus[0]?.routePolyline[0] ?? {
+      lat: -1.2921,
+      lng: 36.8219,
+    },
   )
+
   let mapZoom = $state(15)
 
   $effect(() => {
-    const mList = get(markers)
-    if (!mList.length) return
+    const currentMarkers = get(markers)
 
-    const lats = mList.map((m) => m.coords.lat)
-    const lngs = mList.map((m) => m.coords.lng)
-    const minLat = Math.min(...lats),
-      maxLat = Math.max(...lats)
-    const minLng = Math.min(...lngs),
-      maxLng = Math.max(...lngs)
+    if (!currentMarkers.length) return
 
-    mapCenter = { lat: (minLat + maxLat) / 2, lng: (minLng + maxLng) / 2 }
+    const latitudes = currentMarkers.map((marker) => marker.coords.lat)
+    const longitudes = currentMarkers.map((marker) => marker.coords.lng)
 
-    const maxDiff = Math.max(maxLat - minLat, maxLng - minLng)
+    const minLat = Math.min(...latitudes)
+    const maxLat = Math.max(...latitudes)
+    const minLng = Math.min(...longitudes)
+    const maxLng = Math.max(...longitudes)
+
+    mapCenter = {
+      lat: (minLat + maxLat) / 2,
+      lng: (minLng + maxLng) / 2,
+    }
+
+    const maxDifference = Math.max(maxLat - minLat, maxLng - minLng)
+
     mapZoom =
-      maxDiff < 0.001
+      maxDifference < 0.001
         ? 17
-        : maxDiff < 0.005
+        : maxDifference < 0.005
           ? 16
-          : maxDiff < 0.01
+          : maxDifference < 0.01
             ? 15
-            : maxDiff < 0.03
+            : maxDifference < 0.03
               ? 14
               : 13
   })
 
-  // ── MapLibre + DuckDB ──────────────────────────────────────────────────────
-
-  let parquetUrl = $state<string | null>(null)
+  // MapLibre and DuckDB
   let mapContainer: HTMLDivElement
   let mapInstance: any = null
   let mlRef: any = null
+  let duckDBReady = false
 
-  function initMap(): void {
-    if (!mapContainer || mapInstance || !browser) return
+  function initMap() {
+    if (!browser || !mapContainer || mapInstance) return
 
-    import("maplibre-gl").then((mod) => {
-      mlRef = mod.default
+    import("maplibre-gl")
+      .then((mod) => {
+        if (!mapContainer || mapInstance) return
 
-      mapInstance = new mlRef.Map({
-        container: mapContainer,
-        style: {
-          version: 8,
-          glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
-          sources: {
-            ...(parquetUrl
-              ? {
-                  buildingTiles: {
-                    type: "vector",
-                    tiles: [`duckdb.${parquetUrl}?z={z}&x={x}&y={y}`],
-                    minzoom: 0,
-                    maxzoom: 14,
-                  },
-                }
-              : {}),
-            protomaps: {
-              type: "vector",
-              tiles: [
-                `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=${data.protomapsKey ?? ""}`,
-              ],
-              attribution: "© Protomaps © OpenStreetMap",
+        mlRef = mod.default
+
+        const sources: Record<string, any> = {
+          protomaps: {
+            type: "vector",
+            tiles: [
+              `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=${data.protomapsKey ?? ""}`,
+            ],
+            attribution: "© Protomaps © OpenStreetMap",
+          },
+        }
+
+        const layers: any[] = [
+          {
+            id: "background",
+            type: "background",
+            paint: {
+              "background-color": "#f8f8f8",
             },
           },
-          layers: [
-            {
-              id: "background",
-              type: "background",
-              paint: { "background-color": "#f8f8f8" },
+        ]
+
+        // Register the DuckDB source only after its protocol is ready.
+        if (duckDBReady) {
+          sources.buildingTiles = {
+            type: "vector",
+            tiles: ["duckdb://tiles?z={z}&x={x}&y={y}"],
+            minzoom: 0,
+            maxzoom: 14,
+          }
+
+          layers.push({
+            id: "building-layer",
+            type: "fill-extrusion",
+            source: "buildingTiles",
+            "source-layer": "default",
+            paint: {
+              "fill-extrusion-color": "#e0e0e8",
+              "fill-extrusion-height": [
+                "coalesce",
+                ["get", "height"],
+                10,
+              ],
+              "fill-extrusion-base": 0,
+              "fill-extrusion-opacity": 0.7,
             },
-            ...(parquetUrl
-              ? [
-                  {
-                    id: "building-layer",
-                    type: "fill-extrusion",
-                    source: "buildingTiles",
-                    "source-layer": "default",
-                    paint: {
-                      "fill-extrusion-color": "#e0e0e8",
-                      "fill-extrusion-height": [
-                        "coalesce",
-                        ["get", "height"],
-                        10,
-                      ],
-                      "fill-extrusion-base": 0,
-                      "fill-extrusion-opacity": 0.7,
-                    },
-                  },
-                ]
-              : []),
-          ],
-        },
-        center: [mapCenter.lng, mapCenter.lat],
-        zoom: mapZoom,
-        pitch: 45,
+          })
+        }
+
+        mapInstance = new mlRef.Map({
+          container: mapContainer,
+          style: {
+            version: 8,
+            glyphs:
+              "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
+            sources,
+            layers,
+          },
+          center: [mapCenter.lng, mapCenter.lat],
+          zoom: mapZoom,
+          pitch: 45,
+        })
       })
-    })
+      .catch((err) => {
+        console.error("[tracking] MapLibre initialization failed:", err)
+      })
   }
 
-  function handleDuckDBReady(): void {
+  function handleDuckDBReady() {
+    duckDBReady = true
     initMap()
   }
 
-  function handleDuckDBError(err: Error): void {
-    console.error("[tracking] DuckDB failed:", err)
+  function handleDuckDBError(err: Error) {
+    console.error("[tracking] DuckDB initialization failed:", err)
+
+    // Keep the basemap usable without the DuckDB vector source.
+    duckDBReady = false
     initMap()
   }
 
-  // ── Empty-state racing animation ───────────────────────────────────────────
-
+  // Empty-state racing animation
   let raceContainer: HTMLElement
   let busTweens: gsap.core.Tween[] = []
   let ctaTween: gsap.core.Tween | null = null
 
   function startRacingAnimation() {
     stopRacingAnimation()
-    if (!raceContainer) return
+
+    if (!raceContainer || !browser) return
 
     gsap.fromTo(
       raceContainer,
       { opacity: 0, y: 40 },
-      { opacity: 1, y: 0, duration: 1.2, ease: "power3.out" },
+      {
+        opacity: 1,
+        y: 0,
+        duration: 1.2,
+        ease: "power3.out",
+      },
     )
 
     const buses = raceContainer.querySelectorAll<HTMLElement>(".bus-racer")
     const screenWidth = window.innerWidth
 
-    buses.forEach((bus, i) => {
-      gsap.set(bus, { x: -250, scale: 0.88 })
+    buses.forEach((bus, index) => {
+      gsap.set(bus, {
+        x: -250,
+        scale: 0.88,
+      })
+
       const tween = gsap.to(bus, {
         x: screenWidth + 250,
-        duration: 8 + i * 1.2,
+        duration: 8 + index * 1.2,
         ease: "none",
         repeat: -1,
-        delay: i * 0.5,
-        rotation: i % 2 === 0 ? 4 : -4,
+        delay: index * 0.5,
+        rotation: index % 2 === 0 ? 4 : -4,
         onRepeat: () => {
           gsap.set(bus, { x: -250 })
         },
       })
+
       busTweens.push(tween)
     })
 
@@ -304,43 +332,29 @@
   }
 
   function stopRacingAnimation() {
-    busTweens.forEach((t) => t.kill())
+    busTweens.forEach((tween) => tween.kill())
     busTweens = []
+
     ctaTween?.kill()
     ctaTween = null
+
+    if (raceContainer) {
+      gsap.killTweensOf(raceContainer)
+      gsap.killTweensOf(raceContainer.querySelectorAll(".bus-racer"))
+    }
+
+    gsap.killTweensOf(".cta-button")
   }
 
-  $effect(() => {
-    if (reservedMatatus.length === 0 && raceContainer) {
-      startRacingAnimation()
-    } else {
-      stopRacingAnimation()
-    }
-  })
-
-  // ── Lifecycle ──────────────────────────────────────────────────────────────
-
+  // Lifecycle
   onMount(() => {
-    // kick off async work without awaiting
-    ;(async () => {
-      try {
-        const startPos = reservedMatatus[0]?.routePolyline[0]
-        const lat = startPos?.lat ?? -1.2921
-        const lng = startPos?.lng ?? 36.8219
-        const res = await fetch(
-          `/api/map/tiles?lat=${lat}&lng=${lng}&zoom=15&orgId=`,
-        )
-        if (res.ok) parquetUrl = URL.createObjectURL(await res.blob())
-      } catch {
-        // tile unavailable — map still works without 3D layer
-      }
-    })()
-
     connectLiveStreams()
 
-    // return cleanup synchronously — onMount is happy
     return () => {
-      if (parquetUrl?.startsWith("blob:")) URL.revokeObjectURL(parquetUrl)
+      disconnectLiveStreams()
+      stopRacingAnimation()
+      mapInstance?.remove()
+      mapInstance = null
     }
   })
 
@@ -348,6 +362,7 @@
     disconnectLiveStreams()
     stopRacingAnimation()
     mapInstance?.remove()
+    mapInstance = null
     gsap.killTweensOf("*")
   })
 </script>
@@ -362,19 +377,20 @@
       >
         Live Tracking
       </h1>
+
       <p class="text-xl text-gray-600 mb-8 max-w-3xl">
-        Your reserved matatus — watch them move in real time.
+        Your reserved matatus, watch them move in real time.
       </p>
+
       <div
         class="rounded-3xl overflow-hidden shadow-2xl ring-1 ring-gray-200/60 w-full h-[80%] relative"
       >
-        {#if parquetUrl}
-          <DuckDBTileProvider
-            {parquetUrl}
-            onReady={handleDuckDBReady}
-            onError={handleDuckDBError}
-          />
-        {/if}
+        <DuckDBTileProvider
+          manifest={data.mapBootstrap?.manifest ?? null}
+          onReady={handleDuckDBReady}
+          onError={handleDuckDBError}
+        />
+
         <div
           bind:this={mapContainer}
           class="absolute inset-0 w-full h-full"
@@ -402,9 +418,9 @@
           class="text-lg md:text-xl text-gray-700 font-medium italic mb-12 max-w-xl mx-auto leading-relaxed"
         >
           Reserve your seat now and join the ride.
-          <span class="font-semibold text-indigo-600"
-            >Watch your matatu live</span
-          >
+          <span class="font-semibold text-indigo-600">
+            Watch your matatu live
+          </span>
           as it comes for you.
         </p>
 
@@ -434,3 +450,4 @@
       -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 </style>
+

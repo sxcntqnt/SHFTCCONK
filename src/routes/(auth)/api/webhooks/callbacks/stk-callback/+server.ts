@@ -1,131 +1,162 @@
-// src/routes/api/webhooks/mpesa/stk-callback/+server.ts
+
+// src/routes/(auth)/api/webhooks/callbacks/stk-callback/+server.ts
 //
-// Safaricom POSTs here after the customer responds to the STK push (CustomerPayBillOnline).
-// This handles both regular plan payments and per-event escrow payments.
-//
-// Must use service role client because this is an unauthenticated webhook from Safaricom.
+// Safaricom server-to-server callback.
+// Uses the application's PostgreSQL connection to invoke the
+// SECURITY DEFINER settlement function. No passenger session is required.
 
 import type { RequestHandler } from "./$types";
 import { json } from "@sveltejs/kit";
 import { sql } from "$lib/server/pg";
+import { logger } from "$lib/utils/logger";
 
 export const POST: RequestHandler = async ({ request }) => {
-  let body: unknown;
+  let body: any;
 
   try {
     body = await request.json();
-  } catch {
-    return json({ ResultCode: 1, ResultDesc: "Invalid JSON" }, { status: 400 });
-  }
+  } catch (error) {
+    logger.warn("[stk-callback] Invalid JSON payload", { error });
 
-  const callback = (body as any)?.Body?.stkCallback;
-
-  if (!callback) {
     return json(
-      { ResultCode: 1, ResultDesc: "Malformed payload" },
-      { status: 400 }
+      { ResultCode: 1, ResultDesc: "Invalid JSON" },
+      { status: 400 },
     );
   }
 
-  const { CheckoutRequestID, ResultCode, ResultDesc } = callback;
-  const succeeded = ResultCode === 0;
+  const callback = body?.Body?.stkCallback;
 
-  // ── 1. Update the payments record ───────────────────────────────────────
-  let payment:
-    | {
-        user_id: string | null;
-        amount: number;
-        metadata: any;
-      }
-    | undefined;
+  if (
+    typeof callback?.CheckoutRequestID !== "string" ||
+    !callback.CheckoutRequestID.trim() ||
+    !Number.isInteger(callback.ResultCode)
+  ) {
+    logger.warn("[stk-callback] Malformed callback payload");
+
+    return json(
+      { ResultCode: 1, ResultDesc: "Malformed callback" },
+      { status: 400 },
+    );
+  }
+
+  const checkoutRequestId = callback.CheckoutRequestID;
 
   try {
-    const rows = await sql`
-      UPDATE payments
-      SET
-        status = ${succeeded ? "completed" : "failed"},
-        result_desc = ${ResultDesc || "Unknown"},
-        updated_at = NOW()
-      WHERE transaction_id = ${CheckoutRequestID}
-      RETURNING
-        user_id,
-        amount,
-        metadata
+    // Persist first. This closes the race where Safaricom calls back
+    // before the STK initiation request has saved its CheckoutRequestID.
+    const recordedRows = await sql`
+      select public.record_mpesa_callback(
+        ${checkoutRequestId},
+        ${JSON.stringify(callback)}::jsonb
+      ) as result
     `;
 
-    payment = rows[0];
-  } catch (payError) {
-    console.error("[stk-callback] Failed to update payments table:", payError);
+    const recorded = recordedRows[0]?.result;
 
-    // Still acknowledge to Safaricom
-    return json({ ResultCode: 0, ResultDesc: "Received" });
-  }
+    if (recorded === "invalid_callback") {
+      logger.warn("[stk-callback] Callback rejected by inbox validation", {
+        checkoutRequestId,
+      });
 
-  if (!succeeded || !payment) {
-    // Payment failed/cancelled — no further processing needed
-    return json({ ResultCode: 0, ResultDesc: "Received" });
-  }
-
-  // ── 2. Handle subscription activation (for plan payments) ───────────────
-  if (payment.user_id && payment.metadata?.plan_id) {
-    const planId = payment.metadata.plan_id;
-    const now = new Date();
-    const periodEnd = new Date(now);
-    periodEnd.setMonth(periodEnd.getMonth() + 1); // 30-day subscription cycle
-
-    try {
-      await sql`
-        INSERT INTO subscriptions (
-          user_id,
-          plan_id,
-          status,
-          current_period_start,
-          current_period_end,
-          updated_at
-        )
-        VALUES (
-          ${payment.user_id},
-          ${planId},
-          'active',
-          ${now},
-          ${periodEnd},
-          ${now}
-        )
-        ON CONFLICT (user_id)
-        DO UPDATE
-        SET
-          plan_id = EXCLUDED.plan_id,
-          status = EXCLUDED.status,
-          current_period_start = EXCLUDED.current_period_start,
-          current_period_end = EXCLUDED.current_period_end,
-          updated_at = EXCLUDED.updated_at
-      `;
-    } catch (subError) {
-      console.error("[stk-callback] Failed to upsert subscription:", subError);
+      return json(
+        { ResultCode: 1, ResultDesc: "Invalid callback" },
+        { status: 400 },
+      );
     }
-  }
 
-  // ── 3. Handle seat reservation (if this was a seat booking payment) ───────
-  if (payment.metadata?.seat_ids?.length) {
-    try {
-      await sql`
-        UPDATE seats
-        SET status = 'reserved'
-        WHERE id = ANY(${payment.metadata.seat_ids})
-      `;
-    } catch (seatError) {
-      console.error("[stk-callback] Failed to update seat status:", seatError);
+    if (recorded !== "recorded" && recorded !== "duplicate") {
+      logger.error("[stk-callback] Unexpected inbox result", {
+        checkoutRequestId,
+        recorded,
+      });
+
+      return json(
+        { ResultCode: 1, ResultDesc: "Callback was not recorded" },
+        { status: 500 },
+      );
     }
+
+    // Process immediately when possible. If payment registration has not
+    // completed yet, the durable inbox row remains pending for later retry.
+    const processedRows = await sql`
+      select public.process_mpesa_callback(
+        ${checkoutRequestId}
+      ) as result
+    `;
+
+    const settlement = processedRows[0]?.result;
+
+    switch (settlement) {
+      case "completed":
+        logger.info("[stk-callback] Booking payment completed", {
+          checkoutRequestId,
+        });
+        break;
+
+      case "failed":
+      case "booking_inactive":
+        logger.warn("[stk-callback] Booking payment not completed", {
+          checkoutRequestId,
+          settlement,
+          resultCode: callback.ResultCode,
+          resultDesc: callback.ResultDesc,
+        });
+        break;
+
+      case "reconciliation_required":
+      case "needs_review":
+      case "invalid_callback":
+        logger.error("[stk-callback] Callback requires review", {
+          checkoutRequestId,
+          settlement,
+          resultCode: callback.ResultCode,
+          resultDesc: callback.ResultDesc,
+        });
+        break;
+
+      case "pending_payment_registration":
+        logger.info("[stk-callback] Callback stored pending payment registration", {
+          checkoutRequestId,
+        });
+        break;
+
+      case "already_processed":
+      case "already_completed":
+      case "already_failed":
+      case "duplicate":
+        logger.info("[stk-callback] Duplicate callback acknowledged", {
+          checkoutRequestId,
+          settlement,
+        });
+        break;
+
+      case "processing_error":
+        logger.error("[stk-callback] Processing failed; callback remains durable", {
+          checkoutRequestId,
+        });
+        break;
+
+      default:
+        logger.warn("[stk-callback] Unexpected processing result", {
+          checkoutRequestId,
+          settlement,
+        });
+    }
+
+    // The callback is durably stored. Internal processing/retries own
+    // settlement from this point, so do not ask Safaricom to redeliver it.
+    return json({ ResultCode: 0, ResultDesc: "Received" });
+  } catch (error) {
+    logger.error("[stk-callback] Failed to record or process callback", {
+      checkoutRequestId,
+      error,
+    });
+
+    // If recording failed, Safaricom should retry. If processing failed
+    // after recording, the duplicate delivery is safe and idempotent.
+    return json(
+      { ResultCode: 1, ResultDesc: "Callback processing unavailable" },
+      { status: 500 },
+    );
   }
-
-  // Note: For per-event escrow payments, the actual anchoring logic is handled
-  // in the dedicated per-event-escrow callback route (not here).
-
-  console.info("[stk-callback] STK Push completed successfully", {
-    checkoutRequestId: CheckoutRequestID,
-    amount: payment.amount,
-  });
-
-  // Always return success to Safaricom — they retry on non-200 responses
-  return json({ ResultCode: 0, ResultDesc: "Received" });
 };

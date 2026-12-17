@@ -13,7 +13,6 @@
  *   - Metrics + healthCheck
  *
  * Does NOT own:
- *   - SSE to browser clients  → SseStreamer.service.ts
  *   - Parquet / DuckDB        → browser only
  */
 

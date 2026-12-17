@@ -31,8 +31,8 @@ export interface Geofence {
   id: string
   name: string
   /**
-   * Single coord = point marker.
-   * 3+ coords    = polygon (ring is auto-closed by the store's GeoJSON derived).
+- Single coord = point marker.
+- 3+ coords    = polygon (ring is auto-closed by the store's GeoJSON derived).
    */
   coords: Coordinates[]
 }
@@ -70,8 +70,8 @@ export type DrawShape = "polygon" | "rectangle" | "marker"
 
 export interface DuckDBLayerConfig {
   /**
-   * Full URL to the Parquet file served via nginx / CDN.
-   * e.g. "https://data.example.com/nairobi_h3.parquet"
+- Full URL to the Parquet file served via nginx / CDN.
+- e.g. "https://data.example.com/nairobi_h3.parquet"
    */
   parquetUrl: string
   sourceId?: string // Default: "duckdb-h3"
@@ -85,16 +85,6 @@ export interface DuckDBLayerConfig {
 // ============================================
 // Core Coordinate & Geometry Types
 // ============================================
-// in MapTypes.ts
-export interface MapServiceConfig {
-  upstream: { baseUrl: string; timeout: number }
-  hypnotiz?: { url?: string; regionId?: string }   // ← add this
-}
-
-export interface CityBootstrapManifestMessage {
-  type: "BOOTSTRAP_MANIFEST";
-  manifest: CityBootstrapManifest;
-}
 
 export interface Coordinates {
   lat: number
@@ -262,17 +252,6 @@ export interface StreamEvent<T = unknown> {
   }
 }
 
-export interface VehicleStreamData {
-  vehicles: Vehicle[]
-  bounds: BoundingBox
-}
-
-export interface TrafficStreamData {
-  nodes: TrafficNode[]
-  corridors: CorridorAnalytics[]
-  updatedAt: string
-}
-
 // ============================================
 // API Response Types
 // ============================================
@@ -327,23 +306,31 @@ export interface H3QueryFilters extends MapQueryFilters {
 // ============================================
 
 export interface MapServiceConfig {
-  postgis: {
-    host: string
-    port: number
-    database: string
-    user: string
-    password: string
-    poolSize: number
-  }
-  sse: {
-    heartbeatInterval: number // ms
-    reconnectDelay: number // ms
-    maxConnections: number
-  }
   upstream: {
     baseUrl: string
-    timeout: number // ms
+    timeout: number
     retryAttempts: number
+  }
+  hypnotiz?: {
+    url?: string
+    regionId?: string
+  }
+}
+
+export interface MapRuntimeConfig {
+  upstream: {
+    baseUrl: string
+    timeout: number
+    retryAttempts: number
+  }
+  duckdb: {
+    path: string
+    readOnly: boolean
+  }
+  sse: {
+    heartbeatInterval: number
+    reconnectDelay: number
+    maxConnections: number
   }
   h3: {
     defaultResolution: number

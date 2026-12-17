@@ -1,21 +1,18 @@
 <!-- src/routes/(auth)/org/[orgId]/map/+page.svelte -->
+
 <script lang="ts">
   import { onMount, onDestroy } from "svelte"
   import { browser } from "$app/environment"
   import DuckDBTileProvider from "$lib/map/components/MapCache.svelte"
-  import { getUserLocation } from "$lib/map/services/geolocation"
-  import {
-    initGpsClient,
-    destroyGpsClient,
-  } from "$lib/features/fleet/services/gps/gps.client"
+  import {    initGpsClient, destroyGpsClient } from "$lib/realtime/gpsSocket"
+
   import type { PageData } from "./$types"
 
   interface Props {
     data: PageData
   }
-  let { data }: Props = $props()
 
-  // ── Live GPS state ─────────────────────────────────────────────────────────
+  let { data }: Props = $props()
 
   interface LiveVehicle {
     vehicleId: string
@@ -24,7 +21,7 @@
     lng: number
     speed: number | null
     satellites: number | null
-    fixStatus: number | null // 0=NO_FIX 2=2D 3=3D
+    fixStatus: number | null
     rain: boolean
     complianceIssue: boolean
   }
@@ -32,21 +29,17 @@
   let liveVehicles = $state<Record<string, LiveVehicle>>({})
   let liveCount = $derived(Object.keys(liveVehicles).length)
   let duckdbReady = $state(false)
-
-  // parquetUrl is fetched client-side based on user location
-  // Falls back to org metadata URL if location unavailable
-  let parquetUrl = $state<string | null>(data.parquetUrl ?? null)
-  let tileLoading = $state(false)
+  let manifest = $derived(data.mapBootstrap?.manifest ?? null)
+  let tileLoading = $derived(!!manifest && !duckdbReady)
   let tileError = $state<string | null>(null)
 
-  // ── MapLibre refs ──────────────────────────────────────────────────────────
 
-  let mapContainer: HTMLDivElement
+  let mapContainer: HTMLDivElement | undefined = $state()
   let mapInstance: any = null
   let liveMarkers: Record<string, any> = {}
   let mlRef: any = null
+  let mapInitialized = false
 
-  // ── Colour coding ──────────────────────────────────────────────────────────
 
   function markerColor(v: LiveVehicle): string {
     if (v.rain) return "#3b82f6"
@@ -62,8 +55,6 @@
     return "Unknown"
   }
 
-  // ── Marker builder ─────────────────────────────────────────────────────────
-
   function upsertLiveMarker(v: LiveVehicle): void {
     if (!mapInstance || !mlRef) return
 
@@ -71,9 +62,11 @@
 
     if (liveMarkers[v.vehicleId]) {
       liveMarkers[v.vehicleId].setLngLat([v.lng, v.lat])
+
       const dot = liveMarkers[v.vehicleId]
         .getElement()
         .querySelector(".live-dot") as HTMLElement | null
+
       if (dot) dot.style.background = color
       return
     }
@@ -88,20 +81,25 @@
       box-shadow:0 0 10px ${color}55,0 4px 12px rgba(0,0,0,0.4);
       backdrop-filter:blur(4px);transition:transform 0.15s,box-shadow 0.15s;
     `
-    el.innerHTML = `
-      <span class="live-dot" style="
-        width:10px;height:10px;border-radius:50%;
-        background:${color};box-shadow:0 0 6px ${color};
-      "></span>
+
+    const dot = document.createElement("span")
+    dot.className = "live-dot"
+    dot.style.cssText = `
+      width:10px;height:10px;border-radius:50%;
+      background:${color};box-shadow:0 0 6px ${color};
     `
+    el.appendChild(dot)
 
     el.addEventListener("mouseenter", () => {
       el.style.transform = "translate(-50%,-50%) scale(1.25)"
-      el.style.boxShadow = `0 0 18px ${color}88,0 6px 20px rgba(0,0,0,0.5)`
+      el.style.boxShadow =
+        `0 0 18px ${color}88,0 6px 20px rgba(0,0,0,0.5)`
     })
+
     el.addEventListener("mouseleave", () => {
       el.style.transform = "translate(-50%,-50%)"
-      el.style.boxShadow = `0 0 10px ${color}55,0 4px 12px rgba(0,0,0,0.4)`
+      el.style.boxShadow =
+        `0 0 10px ${color}55,0 4px 12px rgba(0,0,0,0.4)`
     })
 
     const popup = new mlRef.Popup({
@@ -129,6 +127,7 @@
 
   function buildPopupHTML(v: LiveVehicle): string {
     const color = markerColor(v)
+
     return `
       <div style="font-family:var(--font-body,'DM Sans',sans-serif);min-width:160px">
         <div style="font-size:.88rem;font-weight:800;color:#fff;letter-spacing:-.02em;margin-bottom:6px">
@@ -145,176 +144,168 @@
             </b>
           </div>
         </div>
-        <div style="
-          margin-top:8px;width:8px;height:8px;border-radius:50%;
-          background:${color};display:inline-block;box-shadow:0 0 6px ${color};
-        "></div>
+        <div style="margin-top:8px;width:8px;height:8px;border-radius:50%;background:${color};display:inline-block;box-shadow:0 0 6px ${color}"></div>
       </div>
     `
   }
 
-  // ── Map init ───────────────────────────────────────────────────────────────
-
   function initMap(): void {
-    if (!mapContainer || mapInstance || !browser) return
+    if (!mapContainer || mapInstance || mapInitialized || !browser) return
 
-    import("maplibre-gl").then((mod) => {
-      mlRef = mod.default
+    mapInitialized = true
 
-      const sources: Record<string, unknown> = {}
-      const layers: unknown[] = []
-
-      if (parquetUrl) {
-        sources.vehicleTiles = {
-          type: "vector",
-          tiles: [`duckdb.${parquetUrl}?z={z}&x={x}&y={y}`],
-          minzoom: 0,
-          maxzoom: 14,
+    import("maplibre-gl")
+      .then((mod) => {
+        if (!mapContainer) {
+          mapInitialized = false
+          return
         }
-        layers.push({
-          id: "building-layer",
-          type: "fill-extrusion",
-          source: "vehicleTiles",
-          "source-layer": "default",
-          paint: {
-            "fill-extrusion-color": [
-              "match",
-              ["get", "type"],
-              "BUILDING",
-              "#1a1a2e",
-              "ROAD",
-              "#2d2d44",
-              "#1a2a14",
-            ],
-            "fill-extrusion-height": ["coalesce", ["get", "height"], 10],
-            "fill-extrusion-base": 0,
-            "fill-extrusion-opacity": 0.85,
-          },
-        })
-      }
 
-      mapInstance = new mlRef.Map({
-        container: mapContainer,
-        style: {
-          version: 8,
-          glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
-          sources: {
-            ...sources,
-            protomaps: {
-              type: "vector",
-              tiles: [
-                `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=${data.protomapsKey ?? ""}`,
+        mlRef = mod.default
+
+        const sources: Record<string, unknown> = {}
+        const layers: unknown[] = []
+
+        if (manifest && duckdbReady) {
+          sources.vehicleTiles = {
+            type: "vector",
+            tiles: ["duckdb://tiles?z={z}&x={x}&y={y}"],
+            minzoom: 0,
+            maxzoom: 14,
+          }
+
+          layers.push({
+            id: "building-layer",
+            type: "fill-extrusion",
+            source: "vehicleTiles",
+            "source-layer": "default",
+            paint: {
+              "fill-extrusion-color": [
+                "match",
+                ["get", "type"],
+                "BUILDING",
+                "#1a1a2e",
+                "ROAD",
+                "#2d2d44",
+                "#1a2a14",
               ],
-              attribution: "© Protomaps © OpenStreetMap",
+              "fill-extrusion-height": ["coalesce", ["get", "height"], 10],
+              "fill-extrusion-base": 0,
+              "fill-extrusion-opacity": 0.85,
             },
+          })
+        }
+
+        mapInstance = new mlRef.Map({
+          container: mapContainer,
+          style: {
+            version: 8,
+            glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
+            sources: {
+              ...sources,
+              protomaps: {
+                type: "vector",
+                tiles: [
+                  `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=${encodeURIComponent(data.protomapsKey)}`,
+                ],
+                attribution: "© Protomaps © OpenStreetMap",
+              },
+            },
+            layers: [
+              {
+                id: "background",
+                type: "background",
+                paint: { "background-color": "#0a0a0c" },
+              },
+              ...layers,
+            ],
           },
-          layers: [
-            {
-              id: "background",
-              type: "background",
-              paint: { "background-color": "#0a0a0c" },
-            },
-            ...layers,
-          ],
-        },
-        center: [36.8219, -1.2921],
-        zoom: 11,
-        pitch: 45, // enable 3D view for buildings
-        bearing: 0,
+          center: [36.8219, -1.2921],
+          zoom: 11,
+          pitch: 45,
+          bearing: 0,
+        })
+
+        mapInstance.on("load", () => {
+          Object.values(liveVehicles).forEach(upsertLiveMarker)
+        })
+
+        mapInstance.getContainer()
+          .querySelector(".maplibregl-ctrl-attrib")
+          ?.classList.add("maplibregl-compact")
+
+        if (manifest && duckdbReady) {
+          mapInstance.on("click", "building-layer", (e: any) => {
+            const feature = e.features?.[0]
+            if (!feature) return
+
+            const { name, status, type } = feature.properties ?? {}
+
+            const content = document.createElement("div")
+            content.style.fontFamily = "var(--font-body, 'DM Sans', sans-serif)"
+
+            const heading = document.createElement("div")
+            heading.textContent = String(name ?? "Building")
+            heading.style.cssText =
+              "font-size:.88rem;font-weight:800;color:#fff;margin-bottom:5px"
+
+            const details = document.createElement("div")
+            details.style.cssText = "font-size:.72rem;color:rgba(255,255,255,.6)"
+            details.textContent =
+              `Status: ${status ?? "—"} | Type: ${type ?? "—"}`
+
+            content.append(heading, details)
+
+            new mlRef.Popup({
+              className: "mp-popup-dark",
+              maxWidth: "200px",
+            })
+              .setLngLat(e.lngLat)
+              .setDOMContent(content)
+              .addTo(mapInstance)
+          })
+
+          mapInstance.on("mouseenter", "building-layer", () => {
+            mapInstance.getCanvas().style.cursor = "pointer"
+          })
+
+          mapInstance.on("mouseleave", "building-layer", () => {
+            mapInstance.getCanvas().style.cursor = ""
+          })
+        }
       })
-
-      mapInstance
-        .getContainer()
-        .querySelector(".maplibregl-ctrl-attrib")
-        ?.classList.add("maplibregl-compact")
-
-      // Click popup on building layer
-      if (parquetUrl) {
-        mapInstance.on("click", "building-layer", (e: any) => {
-          const f = e.features?.[0]
-          if (!f) return
-          const { name, status, type } = f.properties ?? {}
-          new mlRef.Popup({ className: "mp-popup-dark", maxWidth: "200px" })
-            .setLngLat(e.lngLat)
-            .setHTML(
-              `
-              <div style="font-family:var(--font-body,'DM Sans',sans-serif)">
-                <div style="font-size:.88rem;font-weight:800;color:#fff;margin-bottom:5px">${name ?? "Building"}</div>
-                <div style="font-size:.72rem;color:rgba(255,255,255,.6)">
-                  Status: <b style="color:#fff">${status ?? "—"}</b><br/>
-                  Type:   <b style="color:#fff">${type ?? "—"}</b>
-                </div>
-              </div>
-            `,
-            )
-            .addTo(mapInstance)
-        })
-        mapInstance.on("mouseenter", "building-layer", () => {
-          mapInstance.getCanvas().style.cursor = "pointer"
-        })
-        mapInstance.on("mouseleave", "building-layer", () => {
-          mapInstance.getCanvas().style.cursor = ""
-        })
-      }
-    })
+      .catch((error) => {
+        mapInitialized = false
+        console.error("[fleet map] MapLibre initialization failed:", error)
+        tileError = "Map initialization failed"
+      })
   }
-
-  // ── DuckDB callbacks ───────────────────────────────────────────────────────
-  // handleDuckDBReady just marks the layer as ready — map is already initialised
-  // from onMount, so we don't call initMap() here again.
 
   function handleDuckDBReady(): void {
     duckdbReady = true
+    initMap()
   }
 
   function handleDuckDBError(err: Error): void {
-    console.error("[fleet map] DuckDB init failed:", err)
-    tileError = "3D building data unavailable — showing live GPS only"
+    console.error("[fleet map] DuckDB initialization failed:", err)
+    duckdbReady = false
+    tileError = "3D building data unavailable. Showing live GPS only."
+    initMap()
   }
 
-  // ── Mount ──────────────────────────────────────────────────────────────────
-
-  onMount(async () => {
-    // Step 1 — fetch location-based parquet tile from map-service
-    tileLoading = true
-    try {
-      const { lat, lng } = await getUserLocation()
-      const params = new URLSearchParams({
-        lat: String(lat),
-        lng: String(lng),
-        zoom: "11",
-        orgId: data.orgId,
-      })
-      const res = await fetch(`/api/map/tiles?${params}`)
-      if (res.ok) {
-        const blob = await res.blob()
-        parquetUrl = URL.createObjectURL(blob)
-      }
-    } catch {
-      // Geolocation denied or map-service unavailable — use Nairobi default
-      try {
-        const res = await fetch(
-          `/api/map/tiles?lat=-1.2921&lng=36.8219&zoom=11&orgId=${data.orgId}`,
-        )
-        if (res.ok) {
-          parquetUrl = URL.createObjectURL(await res.blob())
-        }
-      } catch (err) {
-        console.warn(
-          "[map] Tile fetch failed, map will load without 3D layer:",
-          err,
-        )
-        tileError = "3D building data unavailable — showing live GPS only"
-      }
-    } finally {
-      tileLoading = false
+  onMount(() => {
+    if (!manifest) {
+      tileError = "Map partition data unavailable. Showing live GPS only."
+      initMap()
     }
 
-    // Step 2 — init MapLibre (parquetUrl is now set or null)
-    initMap()
+  type GpsUpdate = Parameters<typeof initGpsClient>[1] extends (
+    update: infer T,
+  ) => void
+    ? T
+    : never
 
-    // Step 3 — SSE live matatu overlay
-    initGpsClient(data.orgId, (update) => {
+  initGpsClient(data.orgId, (update: GpsUpdate) => {
       const vehicle: LiveVehicle = {
         vehicleId: update.vehicleId,
         plate: String((update as any).plate ?? update.vehicleId),
@@ -326,24 +317,25 @@
         rain: Boolean((update as any).rain),
         complianceIssue: data.nonCompliantIds.includes(update.vehicleId),
       }
-      liveVehicles = { ...liveVehicles, [vehicle.vehicleId]: vehicle }
+
+      liveVehicles = {
+        ...liveVehicles,
+        [vehicle.vehicleId]: vehicle,
+      }
+
       upsertLiveMarker(vehicle)
     })
 
     return () => {
       destroyGpsClient()
-      // Revoke blob URL to free memory
-      if (parquetUrl?.startsWith("blob:")) URL.revokeObjectURL(parquetUrl)
     }
   })
 
-  // ── Cleanup ────────────────────────────────────────────────────────────────
-
   onDestroy(() => {
-    Object.values(liveMarkers).forEach((m) => m?.remove())
+    Object.values(liveMarkers).forEach((marker) => marker?.remove())
     liveMarkers = {}
     mapInstance?.remove()
-    mapInstance = undefined
+    mapInstance = null
   })
 </script>
 
@@ -388,7 +380,7 @@
         <span class="legend-dot" style="background:#6b7280"></span>
         No GPS fix
       </div>
-      {#if parquetUrl}
+      {#if manifest}
         <div class="legend-divider"></div>
         <div class="legend-item muted">
           <span class="legend-dot-sq" style="background:#3b82f620"></span>
@@ -430,9 +422,9 @@
   <!-- Map container -->
   <div class="map-wrap">
     <!-- DuckDB tile provider — only mounted when we have a parquet URL -->
-    {#if parquetUrl}
+    {#if manifest}
       <DuckDBTileProvider
-        {parquetUrl}
+        {manifest}
         onReady={handleDuckDBReady}
         onError={handleDuckDBError}
       />

@@ -58,6 +58,7 @@ export const load: LayoutLoad = async ({ data, url }) => {
       userState:      null,
       activeContext:  null,
       requestContext: data.requestContext,
+      mapBootstrap:   data.mapBootstrap,
       csrfToken:      data.csrfToken,
       bootstrapped:   false,
     }
@@ -91,6 +92,7 @@ export const load: LayoutLoad = async ({ data, url }) => {
     userState:      data.userState,
     activeContext:  data.activeContext,
     requestContext: data.requestContext,
+    mapBootstrap:   data.mapBootstrap,
     csrfToken:      data.csrfToken,
     bootstrapped:   true,
   }

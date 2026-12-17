@@ -41,8 +41,6 @@ export type {
   H3Metrics,
   GeoJSONFeatureCollection,
   MapServiceConfig,
-  VehicleStreamData,
-  TrafficStreamData,
   StreamEvent,
   StreamEventType,
   MapQueryFilters,

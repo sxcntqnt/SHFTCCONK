@@ -31,13 +31,6 @@ export {
   getMapService,
 } from './services/MapService.service'
 
-// ── SSE stream manager ────────────────────────────────────────────────────────
-// Holds ReadableStreamDefaultController references — server-only.
-// Route handler GET /api/map/stream calls sseStreamManager.registerClient().
-export {
-  SSEStreamManager,
-  sseStreamManager,
-} from './services/SseStreamer.service'
 
 // ── Config builder ────────────────────────────────────────────────────────────
 // Reads $env/dynamic/private — forbidden in browser bundles.

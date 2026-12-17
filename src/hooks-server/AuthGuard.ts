@@ -38,9 +38,16 @@ const PROTECTED_PAGE_PREFIXES = [
 
 export const authGuardHandle: Handle = async ({ event, resolve }) => {
 	const { pathname } = event.url
+        const isMpesaCallback =
+                pathname === '/api/webhooks/callbacks/stk-callback' &&
+                event.request.method.toUpperCase() === 'POST'
 
 	// 🧠 CRITICAL: prerender-safe escape hatch
 	if (building) return resolve(event)
+
+        // Safaricom cannot provide an application session.
+        // Only this exact callback endpoint is public.
+        if (isMpesaCallback) return resolve(event)
 
 	const isProtectedPage = PROTECTED_PAGE_PREFIXES.some((p) =>
 		pathname.startsWith(p)

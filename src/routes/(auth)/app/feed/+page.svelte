@@ -3,6 +3,8 @@
   import { authStore } from "$lib/features/auth/stores/auth"
   import { ROLES } from "$lib/features/auth/stores/roles"
   import posthog from "posthog-js"
+  import TeaserCard from "$lib/components/feed/TeaserCard.svelte"
+  import { toRouteTeasers } from "$lib/components/feed/teaser"
 
   // ── Types ─────────────────────────────────────────────────────────
   type PassengerItem = {
@@ -40,6 +42,9 @@
       ROLES.ROUTE_SUPERVISOR,
     ].includes($authStore?.role as any),
   )
+
+  let { data } = $props()
+  let hasPass = $derived(data?.hasPass === true) // locked unless the server says otherwise
 
   // ── Sample data ───────────────────────────────────────────────────
   const passengerItems: PassengerItem[] = [
@@ -132,10 +137,10 @@
     },
   ]
 
-  let items: (PassengerItem | BusinessItem)[] = $state([])
-  $effect(() => {
-    items = isPassenger ? passengerItems : businessItems
-  })
+  let items: (PassengerItem | BusinessItem)[] = $derived(
+    isBusiness ? businessItems : isPassenger && hasPass ? passengerItems : [],
+  )
+  let teasers = $derived(isPassenger && !hasPass ? toRouteTeasers(passengerItems) : [])
 
   // ── Actions ────────────────────────────────────────────────────────
   function goToReserve(matatu: PassengerItem) {
@@ -249,26 +254,32 @@
           {/if}
         </h1>
         <p class="feed-sub">
-          {isPassenger
-            ? "Real-time arrivals on your corridor. Board smarter, wait less."
-            : "Live fleet status, driver performance, and revenue across your routes."}
+          {#if isPassenger && hasPass}
+            Real-time arrivals on your corridor. Board smarter, wait less.
+          {:else if isPassenger}
+            Active routes near you. Unlock a 20/= pass for live ETAs and seat reservations.
+          {:else}
+            Live fleet status, driver performance, and revenue across your routes.
+          {/if}
         </p>
       </div>
 
-      <a href={`/feed/corridor/${polylineHash}`} class="corridor-btn">
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.5"
-        >
-          <path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z" />
-          <path d="M13 13l6 6" />
-        </svg>
-        View Corridor Feed
-      </a>
+      {#if isBusiness || hasPass}
+        <a href={`/feed/corridor/${polylineHash}`} class="corridor-btn">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+          >
+            <path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z" />
+            <path d="M13 13l6 6" />
+          </svg>
+          View Corridor Feed
+        </a>
+      {/if}
     </header>
 
     <!-- ═══ SUMMARY STRIP (operator mode) ═══ -->
@@ -286,7 +297,11 @@
 
     <!-- ═══ CARD GRID ═══ -->
     <div class="card-grid">
-      {#if items.length === 0}
+      {#if teasers.length}
+        {#each teasers as t (t.route + t.sacco)}
+          <TeaserCard teaser={t} onUnlock={() => goto(`/app/pass?route=${t.route}`)} />
+        {/each}
+      {:else if items.length === 0}
         <div class="empty-state">
           <div class="empty-icon">
             <svg
@@ -543,9 +558,6 @@
     gap: 24px;
     margin-bottom: 40px;
     flex-wrap: wrap;
-  }
-
-  .header-left {
   }
 
   .header-eyebrow {

@@ -1,23 +1,22 @@
 <script lang="ts">
-  // DuckDBTileProvider.svelte
-  //
-  // Bootstraps DuckDB WASM in the browser, loads Parquet shards from
-  // the CityBootstrapManifest, and registers a MapLibre custom protocol
-  // so the map can query tiles directly from the local DuckDB instance.
-  //
-  // CHANGES from previous version:
-  //   - Accepts `manifest` prop (CityBootstrapManifest) instead of parquetUrl
-  //   - Loads all quadtile Parquet shards from manifest.tileKeys
-  //   - Applies storageHints.zorderRange to queries (sequential scan hint)
-  //   - Exposes `conn` and `db` for use by parent components via bind:
-  //   - Fixed: H3 query now uses h3_polygon_to_cells (viewport fill)
-  //     instead of h3_grid_disk (circular blob — was missing viewport edges)
+  /**
+   * MapCache.svelte
+   *
+   * Browser-side static spatial data provider:
+   *   HiMap PartitionManifest
+   *       -> same-origin partitionUrl
+   *       -> DuckDB WASM
+   *       -> H3 filtering
+   *       -> MapLibre MVT protocol
+   *
+   * Live vehicle projections remain a separate Hypnotyz overlay.
+   */
 
-  import { onMount, onDestroy } from "svelte"
-  import type { CityBootstrapManifest } from "$lib/map"
+  import { onMount, onDestroy } from 'svelte'
+  import type { PartitionManifest } from '$lib/map/himap/bootstrap.server'
 
   interface Props {
-    manifest: CityBootstrapManifest | null
+    manifest: PartitionManifest | null
     extensionBaseUrl?: string
     onReady?: (conn: any) => void
     onError?: (err: Error) => void
@@ -26,13 +25,12 @@
 
   let {
     manifest,
-    extensionBaseUrl = "https://extensions.duckdb.org/v1.1.1/linux_amd64",
+    extensionBaseUrl = 'https://extensions.duckdb.org/v1.1.1/wasm_eh',
     onReady,
     onError,
     onProgress,
   }: Props = $props()
 
-  // Exposed for parent binding
   let db: any = $state(null)
   let conn: any = $state(null)
 
@@ -41,225 +39,316 @@
   let shardsLoaded = $state(0)
   let shardsTotal = $state(0)
 
-  const PROTOCOL_PREFIX = "duckdb."
+  const PROTOCOL_NAME = 'duckdb'
 
-  // ── Init ──────────────────────────────────────────────────────────────────
+  let worker: Worker | null = null
+  let workerUrl: string | null = null
+  let maplibregl: any = null
+  let protocolRegistered = false
+  let destroyed = false
+
+  // ── DuckDB initialisation ──────────────────────────────────────────────
+
   onMount(() => {
-    if (typeof window === "undefined") return
-    ;(async () => {
-      try {
-        const [maplibreModule, duckdbModule] = await Promise.all([
-          import("maplibre-gl"),
-          import("@duckdb/duckdb-wasm"),
-        ])
+    void initialise()
+  })
 
-        const maplibregl = maplibreModule.default
-        const duckdb = duckdbModule
+  async function initialise() {
+    try {
+      const [maplibreModule, duckdbModule] = await Promise.all([
+        import('maplibre-gl'),
+        import('@duckdb/duckdb-wasm'),
+      ])
 
-        // ── Boot DuckDB WASM ────────────────────────────────────────────
-        const JSDELIVR_BUNDLES = duckdb.getJsDelivrBundles()
-        const bundle = await duckdb.selectBundle(JSDELIVR_BUNDLES)
+      if (destroyed) return
 
-        const workerUrl = URL.createObjectURL(
-          new Blob([`importScripts("${bundle.mainWorker!}");`], {
-            type: "text/javascript",
-          }),
-        )
-        const worker = new Worker(workerUrl)
-        const logger = new duckdb.ConsoleLogger()
+      maplibregl = maplibreModule.default
+      const duckdb = duckdbModule
 
-        // In your map component
-        controller
-          .on("update", (response) => renderVehicles(response.items))
-          .on("anomaly", (item) => highlightAnomaly(item))
-          .on("backpressure", (active) => setClusterMode(active))
+      const bundles = duckdb.getJsDelivrBundles()
+      const bundle = await duckdb.selectBundle(bundles)
 
-        await controller.subscribe(clientContext)
+      if (!bundle.mainWorker || !bundle.mainModule) {
+        throw new Error('DuckDB WASM bundle is incomplete')
+      }
 
-        db = new duckdb.AsyncDuckDB(logger, worker)
-        await db.instantiate(bundle.mainModule, bundle.pthreadWorker)
+      workerUrl = URL.createObjectURL(
+        new Blob([`importScripts("${bundle.mainWorker}");`], {
+          type: 'text/javascript',
+        }),
+      )
 
-        conn = await db.connect()
+      worker = new Worker(workerUrl)
+      URL.revokeObjectURL(workerUrl)
+      workerUrl = null
 
-        // ── Load spatial + H3 extensions ────────────────────────────────
-        // Using sequential INSTALL + LOAD — parallel causes worker conflicts
-        await conn.query(
-          `INSTALL spatial FROM '${extensionBaseUrl}/spatial.duckdb_extension.gz'; LOAD spatial;`,
-        )
-        await conn.query(
-          `INSTALL h3 FROM '${extensionBaseUrl}/h3.duckdb_extension.gz'; LOAD h3;`,
-        )
+      const logger = new duckdb.ConsoleLogger()
 
-        // ── Load Parquet shards from manifest ────────────────────────────
-        // Each quadtile shard is a separate Parquet file.
-        // We union them all into tile_cache for unified querying.
-        await conn.query(`
-          CREATE TABLE IF NOT EXISTS tile_cache (
-            h3_index  VARCHAR,
-            h3_7      VARCHAR,
-            h3_8      VARCHAR,
-            h3_9      VARCHAR,
-            h3_10     VARCHAR,
-            wkb_geom  BLOB,
-            name      VARCHAR,
-            feature_type VARCHAR,
-            country_code VARCHAR
-          );
-        `)
+      db = new duckdb.AsyncDuckDB(logger, worker)
+      await db.instantiate(bundle.mainModule, bundle.pthreadWorker)
 
-        if (manifest?.tileKeys?.length) {
-          const tiles = manifest.tileKeys
-          shardsTotal = tiles.length
+      if (destroyed) return
 
-          // Apply z-order storage hint if available
-          // This tells DuckDB to prefer sequential scans along the z-order curve
-          const zorderHint = manifest.storageHints?.preferSequentialScan
-            ? "-- storage hint: prefer sequential scan"
-            : ""
+      conn = await db.connect()
 
-          for (const tile of tiles) {
-            try {
-              await conn.query(`
-                ${zorderHint}
-                INSERT INTO tile_cache
-                SELECT * FROM read_parquet('${tile.parquetUrl}')
-                WHERE h3_7 IS NOT NULL;
-              `)
-              shardsLoaded++
-              onProgress?.(shardsLoaded, shardsTotal)
-            } catch (shardErr) {
-              // Individual shard failure — log and continue
-              console.warn(
-                `[DuckDB] Shard load failed: ${tile.parquetUrl}`,
-                shardErr,
-              )
+      // Extensions must be installed and loaded sequentially.
+      await conn.query(
+        `INSTALL spatial FROM '${extensionBaseUrl}/spatial.duckdb_extension.gz'; LOAD spatial;`,
+      )
+
+      await conn.query(
+        `INSTALL h3 FROM '${extensionBaseUrl}/h3.duckdb_extension.gz'; LOAD h3;`,
+      )
+
+      if (destroyed) return
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS tile_cache (
+          h3_index     VARCHAR,
+          h3_7         VARCHAR,
+          h3_8         VARCHAR,
+          h3_9         VARCHAR,
+          h3_10        VARCHAR,
+          wkb_geom     BLOB,
+          name         VARCHAR,
+          feature_type VARCHAR,
+          country_code VARCHAR
+        );
+      `)
+
+      // ── Load authoritative HiMap partitions ──────────────────────────
+
+      const tiles = manifest?.tileKeys ?? []
+
+      shardsTotal = tiles.length
+      shardsLoaded = 0
+
+      if (tiles.length > 0) {
+        for (const tile of tiles) {
+          if (destroyed) return
+
+          try {
+            // partitionUrl is same-origin. Never fetch the private HiMap
+            // upstream URL from the browser.
+            const partitionUrl = tile.partitionUrl
+
+            if (
+              typeof partitionUrl !== 'string' ||
+              !partitionUrl.startsWith('/map-data/partitions/')
+            ) {
+              throw new Error('Invalid same-origin partition URL')
             }
+
+            const escapedUrl = partitionUrl.replace(/'/g, "''")
+
+            await conn.query(`
+              INSERT INTO tile_cache
+              SELECT *
+              FROM read_parquet('${escapedUrl}')
+              WHERE h3_7 IS NOT NULL;
+            `)
+
+            shardsLoaded++
+            onProgress?.(shardsLoaded, shardsTotal)
+          } catch (shardError) {
+            console.warn(
+              `[DuckDB] Partition load failed: ${tile.partitionUrl}`,
+              shardError,
+            )
           }
         }
+      }
 
-        // ── H3 index for fast tile lookups ───────────────────────────────
-        await conn.query(`
-          CREATE INDEX IF NOT EXISTS idx_h3_8 ON tile_cache (h3_8);
-          CREATE INDEX IF NOT EXISTS idx_h3_7 ON tile_cache (h3_7);
-          CREATE INDEX IF NOT EXISTS idx_country ON tile_cache (country_code);
-        `)
+      if (destroyed) return
 
-        // ── Register MapLibre custom protocol ────────────────────────────
-        // The protocol `duckdb://` intercepts tile requests from MapLibre
-        // and executes them as DuckDB queries over the local Parquet cache.
-        //
-        // H3 FIX: Using h3_polygon_to_cells (viewport polygon → cells) instead
-        // of h3_grid_disk (circular buffer around center point).
-        // h3_grid_disk produces a circular blob that misses viewport corners.
-        // h3_polygon_to_cells fills the exact tile bounding box.
-        maplibregl.addProtocol(
-          PROTOCOL_PREFIX,
-          async (request: { url: string }) => {
-            try {
-              const url = new URL(
-                request.url.replace(PROTOCOL_PREFIX, "https://"),
-              )
-              const z = parseInt(url.searchParams.get("z") ?? "10")
-              const x = parseInt(url.searchParams.get("x") ?? "0")
-              const y = parseInt(url.searchParams.get("y") ?? "0")
+      // ── H3 indexes ──────────────────────────────────────────────────
 
-              // Choose H3 resolution based on zoom
-              const res = zoomToH3Res(z)
+      await conn.query(`
+        CREATE INDEX IF NOT EXISTS idx_h3_8
+          ON tile_cache (h3_8);
 
-              // Tile bounding box (Web Mercator → lat/lng)
-              const n = 1 << z
-              const lngW = (x / n) * 360 - 180
-              const lngE = ((x + 1) / n) * 360 - 180
-              const latRadN = Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n)))
-              const latN = (latRadN * 180) / Math.PI
-              const latRadS = Math.atan(
-                Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n)),
-              )
-              const latS = (latRadS * 180) / Math.PI
+        CREATE INDEX IF NOT EXISTS idx_h3_7
+          ON tile_cache (h3_7);
 
-              // H3 column to use — matches the resolution
-              const h3Col =
-                res <= 7
-                  ? "h3_7"
-                  : res <= 8
-                    ? "h3_8"
-                    : res <= 9
-                      ? "h3_9"
-                      : "h3_10"
+        CREATE INDEX IF NOT EXISTS idx_country
+          ON tile_cache (country_code);
+      `)
 
-              // Country filter from manifest (reduces scan if available)
-              const countryFilter = manifest?.cityId
-                ? `AND country_code = '${getCountryFromCityId(manifest.cityId)}'`
-                : ""
+      if (destroyed) return
 
-              const result = await conn.query(`
-                WITH tile_envelope AS (
-                  SELECT ST_MakeEnvelope(${lngW}, ${latS}, ${lngE}, ${latN}, 4326) AS env
-                ),
-                -- ✅ FIXED: polygon fill instead of circular disk
-                -- h3_polygon_to_cells covers the exact viewport rectangle
-                tile_h3 AS (
-                  SELECT unnest(
-                    h3_polygon_to_cells(env, ${res})
-                  )::VARCHAR AS h3_cell
-                  FROM tile_envelope
-                ),
-                geoms AS (
-                  SELECT
-                    ST_AsMVTGeom(
-                      ST_GeomFromWKB(tc.wkb_geom),
-                      (SELECT env FROM tile_envelope),
-                      4096, 256, false
-                    ) AS mvt_geom,
-                    tc.name,
-                    tc.feature_type
-                  FROM tile_cache tc
-                  INNER JOIN tile_h3 th ON tc.${h3Col} = th.h3_cell
-                  WHERE ST_Intersects(
-                    ST_GeomFromWKB(tc.wkb_geom),
-                    (SELECT env FROM tile_envelope)
-                  )
-                  ${countryFilter}
-                  LIMIT 5000
-                )
-                SELECT encode(ST_AsMVT(geoms, 'default'), 'binary') AS mvt
-                FROM geoms;
-              `)
+      // ── Register MapLibre custom protocol ───────────────────────────
 
-              const row = result.toArray()[0]
-              const data = row?.mvt ?? new Uint8Array()
-
-              return {
-                data: data instanceof Uint8Array ? data.buffer : data,
-                cacheControl: "max-age=3600",
-              }
-            } catch (err) {
-              console.error("[DuckDB] Tile error:", err)
+      maplibregl.addProtocol(
+        PROTOCOL_NAME,
+        async (request: { url: string }) => {
+          try {
+            if (!conn) {
               return { data: new ArrayBuffer(0) }
             }
-          },
-        )
 
-        initialised = true
-        onReady?.(conn)
-      } catch (err: any) {
-        console.error("[DuckDB] Init error:", err)
-        error = err?.message ?? String(err)
-        onError?.(err instanceof Error ? err : new Error(String(err)))
-      }
-    })()
-  })
+            const url = new URL(
+              request.url.replace(/^duckdb:\/\//, 'https://'),
+            )
+
+            const z = Number(url.searchParams.get('z'))
+            const x = Number(url.searchParams.get('x'))
+            const y = Number(url.searchParams.get('y'))
+
+            if (
+              !Number.isInteger(z) ||
+              !Number.isInteger(x) ||
+              !Number.isInteger(y) ||
+              z < 0 ||
+              z > 30 ||
+              x < 0 ||
+              y < 0 ||
+              x >= 2 ** z ||
+              y >= 2 ** z
+            ) {
+              throw new Error('Invalid vector tile coordinates')
+            }
+
+            const resolution = zoomToH3Res(z)
+
+            // Web Mercator tile bounds.
+            const n = 2 ** z
+            const lngW = (x / n) * 360 - 180
+            const lngE = ((x + 1) / n) * 360 - 180
+
+            const latN =
+              (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) *
+                180) /
+              Math.PI
+
+            const latS =
+              (Math.atan(
+                Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n)),
+              ) *
+                180) /
+              Math.PI
+
+            const h3Column =
+              resolution <= 7
+                ? 'h3_7'
+                : resolution <= 8
+                  ? 'h3_8'
+                  : resolution <= 9
+                    ? 'h3_9'
+                    : 'h3_10'
+
+            // The country code comes from HiMap's manifest, not a local
+            // city registry. Only accept a valid ISO-style two-letter code.
+            const countryCode = manifest?.countryCode
+            const countryFilter =
+              countryCode && /^[A-Z]{2}$/.test(countryCode)
+                ? `AND tc.country_code = '${countryCode}'`
+                : ''
+
+            const result = await conn.query(`
+              WITH tile_envelope AS (
+                SELECT ST_MakeEnvelope(
+                  ${lngW},
+                  ${latS},
+                  ${lngE},
+                  ${latN},
+                  4326
+                ) AS env
+              ),
+              tile_h3 AS (
+                SELECT unnest(
+                  h3_polygon_to_cells(env, ${resolution})
+                )::VARCHAR AS h3_cell
+                FROM tile_envelope
+              ),
+              geoms AS (
+                SELECT
+                  ST_AsMVTGeom(
+                    ST_GeomFromWKB(tc.wkb_geom),
+                    (SELECT env FROM tile_envelope),
+                    4096,
+                    256,
+                    false
+                  ) AS mvt_geom,
+                  tc.name,
+                  tc.feature_type
+                FROM tile_cache tc
+                INNER JOIN tile_h3 th
+                  ON tc.${h3Column} = th.h3_cell
+                WHERE ST_Intersects(
+                  ST_GeomFromWKB(tc.wkb_geom),
+                  (SELECT env FROM tile_envelope)
+                )
+                ${countryFilter}
+                LIMIT 5000
+              )
+              SELECT ST_AsMVT(geoms, 'default') AS mvt
+              FROM geoms;
+            `)
+
+            const row = result.toArray()[0]
+            const data = toArrayBuffer(row?.mvt)
+
+            return {
+              data,
+              cacheControl: 'max-age=3600',
+            }
+          } catch (tileError) {
+            console.error('[DuckDB] Vector tile query failed:', tileError)
+            return { data: new ArrayBuffer(0) }
+          }
+        },
+      )
+
+      protocolRegistered = true
+      initialised = true
+      onReady?.(conn)
+    } catch (cause) {
+      if (destroyed) return
+
+      const initError =
+        cause instanceof Error ? cause : new Error(String(cause))
+
+      console.error('[DuckDB] Initialisation failed:', initError)
+      error = initError.message
+      onError?.(initError)
+    }
+  }
+
+  // ── Cleanup ────────────────────────────────────────────────────────────
 
   onDestroy(() => {
+    destroyed = true
+
+    if (protocolRegistered) {
+      try {
+        maplibregl?.removeProtocol?.(PROTOCOL_NAME)
+      } catch (cause) {
+        console.warn('[DuckDB] Protocol cleanup failed:', cause)
+      }
+    }
+
     try {
-      const maplibregl = (window as any).__maplibre_gl__
-      maplibregl?.removeProtocol?.(PROTOCOL_PREFIX)
+      conn?.close?.()
     } catch {}
-    conn?.close?.()
-    db?.terminate?.()
+
+    try {
+      db?.terminate?.()
+    } catch {}
+
+    try {
+      worker?.terminate()
+    } catch {}
+
+    if (workerUrl) {
+      URL.revokeObjectURL(workerUrl)
+    }
+
+    conn = null
+    db = null
+    worker = null
   })
 
-  // ── Helpers ───────────────────────────────────────────────────────────────
+  // ── Helpers ────────────────────────────────────────────────────────────
 
   function zoomToH3Res(zoom: number): number {
     if (zoom <= 10) return 7
@@ -268,16 +357,19 @@
     return 10
   }
 
-  function getCountryFromCityId(cityId: string): string {
-    // Simple lookup for current Kenya dataset
-    const KE_CITIES = new Set([
-      "nairobi",
-      "mombasa",
-      "kisumu",
-      "nakuru",
-      "eldoret",
-    ])
-    return KE_CITIES.has(cityId.toLowerCase()) ? "KE" : "KE"
+  function toArrayBuffer(value: unknown): ArrayBuffer {
+    if (value instanceof ArrayBuffer) {
+      return value
+    }
+
+    if (ArrayBuffer.isView(value)) {
+      return value.buffer.slice(
+        value.byteOffset,
+        value.byteOffset + value.byteLength,
+      ) as ArrayBuffer
+    }
+
+    return new ArrayBuffer(0)
   }
 </script>
 
@@ -289,5 +381,13 @@
   <div
     style="display:none"
     data-duckdb-progress={`${shardsLoaded}/${shardsTotal}`}
+  ></div>
+{/if}
+
+{#if initialised}
+  <div
+    style="display:none"
+    data-duckdb-ready="true"
+    data-duckdb-shards={`${shardsLoaded}/${shardsTotal}`}
   ></div>
 {/if}

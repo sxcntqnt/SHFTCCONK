@@ -60,6 +60,14 @@ export function createCsrfHandle(opts: CsrfHandleOptions): Handle {
       return resolve(event)
     }
 
+    // Safaricom server-to-server callback cannot provide our CSRF cookie.
+    // Keep the exemption restricted to this exact POST endpoint.
+    if (
+      method === 'POST' &&
+      event.url.pathname === '/api/webhooks/callbacks/stk-callback'
+    ) {
+      return resolve(event)
+    }
 
     // ────────────────────────────────────────────────────────────────
     // SAFE METHODS

@@ -1,4 +1,4 @@
-// src/lib/features/vehicles/gpsSocket.ts
+// src/lib/realtime/gpsSocket.ts
 //
 // WebSocket client for the Realtime Gateway.
 // Connects to the GPS hot path and pushes position updates into gpsStore.
@@ -18,17 +18,10 @@
 //   Exponential backoff with jitter, max 30s.
 //   On reconnect, re-authenticates and re-subscribes automatically.
 //   Last known positions are NOT lost — gpsStore retains them.
-//
-// USAGE:
-//   import { initGPSSocket, destroyGPSSocket } from '$lib/features/vehicles/gpsSocket'
-//
-//   onMount(() => {
-//     initGPSSocket({ token: session.access_token, orgId })
-//     return () => destroyGPSSocket()
-//   })
 
-import { gpsStore } from "$lib/features/vehicles/gps.store"
-import type { GPSData } from "$lib/features/vehicles/gps.store"
+import { gpsStore } from "$lib/features/vehicles/stores/Gps.store"
+import type { GPSData } from "$lib/features/vehicles/stores/Gps.store"
+import { logger } from "$lib/utils/logger"
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -75,7 +68,7 @@ type GatewayMessage =
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
-interface SocketOptions {
+export interface SocketOptions {
   /** Short-lived JWT from session — refreshed on reconnect via getToken() */
   token: string
   /** Org to subscribe to — client only receives updates for their org */
@@ -105,18 +98,15 @@ let _isDestroyed = false
 /**
  * Initialise the GPS WebSocket connection.
  * Safe to call multiple times — will not create duplicate connections.
- *
- * @example
- *   initGPSSocket({
- *     token:     session.access_token,
- *     orgId:     'org-abc123',
- *     getToken:  () => supabase.auth.getSession().then(s => s.data.session?.access_token ?? '')
- *   })
  */
 export function initGPSSocket(options: SocketOptions): void {
   if (_socket) return // already connected
   _isDestroyed = false
   _options = options
+  logger.debug("[gps-socket] Initializing GPS WebSocket", {
+    orgId: options.orgId,
+    vehicleCount: options.vehicleIds?.length ?? "all",
+  })
   _connect()
 }
 
@@ -128,11 +118,16 @@ export function destroyGPSSocket(): void {
   _isDestroyed = true
   _clearRetryTimer()
   if (_socket) {
+    logger.debug("[gps-socket] Closing GPS WebSocket on destroy")
     _socket.close(1000, "component unmounted")
     _socket = null
   }
   _retryCount = 0
 }
+
+// Backwards-compatible aliases expected by map page callers
+export const initGpsClient = initGPSSocket
+export const destroyGpsClient = destroyGPSSocket
 
 /**
  * Subscribe to additional vehicle IDs on the existing connection.
@@ -159,15 +154,21 @@ async function _connect(): Promise<void> {
   if (_options.getToken && _retryCount > 0) {
     try {
       _options.token = await _options.getToken()
-    } catch {
-      console.warn("[gps-socket] Could not refresh token, using existing")
+    } catch (err) {
+      logger.warn("[gps-socket] Could not refresh token, using existing", {
+        orgId: _options.orgId,
+        err,
+      })
     }
   }
 
   try {
     _socket = new WebSocket(WS_URL)
   } catch (err) {
-    console.error("[gps-socket] Failed to create WebSocket:", err)
+    logger.error("[gps-socket] Failed to create WebSocket:", {
+      url: WS_URL,
+      err,
+    })
     _scheduleReconnect()
     return
   }
@@ -180,7 +181,9 @@ async function _connect(): Promise<void> {
 
 function _handleOpen(): void {
   if (!_options) return
-  console.info("[gps-socket] Connected — authenticating")
+  logger.info("[gps-socket] Connected — authenticating", {
+    orgId: _options.orgId,
+  })
 
   // Step 1: authenticate
   _send({ type: "auth", token: _options.token })
@@ -191,8 +194,11 @@ function _handleMessage(event: MessageEvent): void {
 
   try {
     msg = JSON.parse(event.data as string) as GatewayMessage
-  } catch {
-    console.warn("[gps-socket] Failed to parse message:", event.data)
+  } catch (err) {
+    logger.warn("[gps-socket] Failed to parse message:", {
+      data: event.data,
+      err,
+    })
     return
   }
 
@@ -212,14 +218,13 @@ function _handleMessage(event: MessageEvent): void {
       break
 
     case "error":
-      console.error("[gps-socket] Gateway error:", msg.message)
+      logger.error("[gps-socket] Gateway error:", { message: msg.message })
       break
 
     default:
-      console.warn(
-        "[gps-socket] Unknown message type:",
-        (msg as { type: string }).type,
-      )
+      logger.warn("[gps-socket] Unknown message type:", {
+        type: (msg as { type: string }).type,
+      })
   }
 }
 
@@ -230,19 +235,23 @@ function _handleClose(event: CloseEvent): void {
 
   // Code 4001 = auth failed (custom code from gateway) — don't retry with same token
   if (event.code === 4001) {
-    console.error("[gps-socket] Auth rejected by gateway — not retrying")
+    logger.error("[gps-socket] Auth rejected by gateway — not retrying", {
+      code: event.code,
+      reason: event.reason,
+    })
     _options?.onFailed?.()
     return
   }
 
-  console.warn(
-    `[gps-socket] Closed (code ${event.code}) — scheduling reconnect`,
-  )
+  logger.warn("[gps-socket] Closed — scheduling reconnect", {
+    code: event.code,
+    reason: event.reason,
+  })
   _scheduleReconnect()
 }
 
 function _handleError(event: Event): void {
-  console.error("[gps-socket] WebSocket error:", event)
+  logger.error("[gps-socket] WebSocket error:", { event })
   // onclose fires immediately after onerror — reconnect is handled there
 }
 
@@ -252,7 +261,7 @@ function _handleAuthOk(msg: AuthOkMessage): void {
   if (!_options) return
 
   _retryCount = 0 // reset on successful auth
-  console.info(`[gps-socket] Authenticated for org ${msg.orgId}`)
+  logger.info("[gps-socket] Authenticated for org", { orgId: msg.orgId })
   _options.onConnected?.()
 
   // Step 2: subscribe after auth succeeds
@@ -293,7 +302,10 @@ function _scheduleReconnect(): void {
   if (_isDestroyed) return
 
   if (_retryCount >= MAX_RETRIES) {
-    console.error("[gps-socket] Max retries reached — giving up")
+    logger.error("[gps-socket] Max retries reached — giving up", {
+      maxRetries: MAX_RETRIES,
+      orgId: _options?.orgId,
+    })
     _options?.onFailed?.()
     return
   }
@@ -308,9 +320,11 @@ function _scheduleReconnect(): void {
   const jitter = base * 0.2 * (Math.random() * 2 - 1)
   const delay = Math.round(base + jitter)
 
-  console.info(
-    `[gps-socket] Reconnecting in ${(delay / 1000).toFixed(1)}s (attempt ${_retryCount}/${MAX_RETRIES})`,
-  )
+  logger.info("[gps-socket] Scheduling reconnect", {
+    attempt: _retryCount,
+    maxRetries: MAX_RETRIES,
+    delayMs: delay,
+  })
 
   _retryTimer = setTimeout(_connect, delay)
 }

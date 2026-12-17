@@ -976,7 +976,23 @@ begin
         completed_at = now(),
         updated_at = now()
       where id = v_payment.id;
-
+      insert into public.booking_payment_reconciliation (
+        payment_id,
+        reason,
+        metadata
+      ) values (
+        v_payment.id,
+        'payment_received_for_inactive_booking',
+        jsonb_build_object(
+          'amount', v_payment.amount,
+          'checkout_request_id', v_payment.checkout_request_id,
+          'merchant_request_id', v_payment.merchant_request_id,
+          'mpesa_receipt', p_mpesa_receipt,
+          'booking_status', coalesce(v_booking.status, 'missing'),
+          'reconciled_at', now()
+        )
+      )
+      on conflict (payment_id) do nothing;
       return 'reconciliation_required';
     end if;
 
@@ -1042,7 +1058,24 @@ begin
         hold_expires_at = now()
       where booking_id = v_booking.id
         and status = 'held';
-
+      insert into public.booking_payment_reconciliation (
+        payment_id,
+        reason,
+        metadata
+      ) values (
+        v_payment.id,
+        'payment_received_for_inactive_booking',
+        jsonb_build_object(
+          'amount', v_payment.amount,
+          'checkout_request_id', v_payment.checkout_request_id,
+          'merchant_request_id', v_payment.merchant_request_id,
+          'mpesa_receipt', p_mpesa_receipt,
+          'booking_status', 'expired',
+          'hold_expired_at', now(),
+          'reconciled_at', now()
+        )
+      )
+      on conflict (payment_id) do nothing;
       return 'reconciliation_required';
     end if;
 

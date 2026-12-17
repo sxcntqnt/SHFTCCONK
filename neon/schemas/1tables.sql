@@ -338,7 +338,10 @@ create table booking_payment_reconciliation (
     references booking_payments(id) on delete restrict,
 
   reason text not null
-    check (reason in ('checkout_id_missing')),
+    check (reason in (
+      'checkout_id_missing',
+      'payment_received_for_inactive_booking'
+  )),
 
   status text not null default 'pending'
     check (status in (

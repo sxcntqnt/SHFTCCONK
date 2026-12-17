@@ -37,6 +37,7 @@
 import type { LayoutServerLoad } from "./$types"
 import { withProfileContext } from "$lib/server/pg"
 import type { BootstrapSessionPayload } from "$lib/features/auth/stores/auth"
+import { resolveMapBootstrap } from '$lib/map/himap/bootstrap.server'
 
 export const load: LayoutServerLoad = async ({
   locals: { auth, profileId, userState, activeContext, requestContext, csrfToken },
@@ -53,6 +54,17 @@ export const load: LayoutServerLoad = async ({
   // Stays null when profileId hasn't resolved (public routes, or Neon
   // unreachable — see app.d.ts's note on locals.profileId).
   let bootstrapPayload: BootstrapSessionPayload | null = null
+
+  // ── HiMap static map bootstrap ───────────────────────────────────────
+  let mapBootstrap = null
+
+  try {
+    mapBootstrap = await resolveMapBootstrap(requestContext?.city)
+  } catch (err) {
+    // Map bootstrap is non-fatal. Auth and page rendering must still work
+    // when HiMap is temporarily unavailable.
+    console.error('[layout.server] HiMap bootstrap failed:', err)
+  }
 
   if (profileId) {
     try {
@@ -78,6 +90,7 @@ export const load: LayoutServerLoad = async ({
 
     // ── Map bootstrap pipeline ────────────────────────────────────
     requestContext,
+    mapBootstrap,
 
     // ── Legacy sessionStore shim payload ────────────────────────────
     bootstrapPayload,

@@ -33,5 +33,5 @@ export function buildMapServiceConfig() {
     h3: {
       defaultResolution: 9,
     },
-  } satisfies import('../types/MapTypes').MapServiceConfig
+  } satisfies import('../types/MapTypes').MapRuntimeConfig
 }

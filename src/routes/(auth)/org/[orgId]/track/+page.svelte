@@ -1,45 +1,36 @@
-<!-- src/routes/(auth)/org/[orgId]/tracking/+page.svelte -->
-<!--
-  ORG TRACKING PAGE — Single vehicle live tracking for fleet staff.
-  Distinct from:
-    /org/[orgId]/map     → full fleet overview, all vehicles simultaneously
-    /app/tracking        → passenger-facing, reserved matatu tracking
 
-  DATA FLOW:
-    Server (+page.server.ts): vehicle list for this org
-    SSE (gps.client.ts):      live positions for all org vehicles
-    DuckDB parquet:           3D building layer around selected vehicle
-
-  LIVE GPS:
-    SSE stream scoped to orgId — all vehicle positions received.
-    Only the selected vehicle's marker is rendered on the map.
-    Switching vehicles pans/flies to that vehicle's last known position.
--->
+<!-- src/routes/(auth)/org/[orgId]/track/+page.svelte -->
 <script lang="ts">
   import { onMount, onDestroy } from "svelte"
   import { browser } from "$app/environment"
   import DuckDBTileProvider from "$lib/map/components/MapCache.svelte"
-  import { getUserLocation } from "$lib/map/services/geolocation"
   import {
     initGpsClient,
     destroyGpsClient,
-  } from "$lib/features/fleet/services/gps/gps.client"
+  } from "$lib/realtime/gpsSocket"
   import type { PageData } from "./$types"
 
   interface Props {
     data: PageData
   }
+
   let { data }: Props = $props()
 
-  // ── Selected vehicle ───────────────────────────────────────────────────────
+  // ── Selected vehicle ──────────────────────────────────────────────────────
 
-  let selectedVehicleId = $state<string | null>(data.vehicles?.[0]?.id ?? null)
+  let selectedVehicleId = $state<string | null>(null)
+
+  $effect(() => {
+    if (selectedVehicleId === null) {
+      selectedVehicleId = data.vehicles?.[0]?.id ?? null
+    }
+  })
 
   let selectedVehicle = $derived(
-    data.vehicles?.find((v: any) => v.id === selectedVehicleId) ?? null,
+    data.vehicles?.find((v) => v.id === selectedVehicleId) ?? null,
   )
 
-  // ── Live position state ────────────────────────────────────────────────────
+  // ── Live GPS state ────────────────────────────────────────────────────────
 
   interface LivePosition {
     vehicleId: string
@@ -57,25 +48,36 @@
   let livePositions = $state<Record<string, LivePosition>>({})
 
   let activeLive = $derived(
-    selectedVehicleId ? (livePositions[selectedVehicleId] ?? null) : null,
+    selectedVehicleId
+      ? (livePositions[selectedVehicleId] ?? null)
+      : null,
   )
 
   let isLive = $derived(activeLive !== null)
 
-  // ── Parquet / DuckDB ───────────────────────────────────────────────────────
+  // ── HiMap / DuckDB ────────────────────────────────────────────────────────
 
-  let parquetUrl = $state<string | null>(null)
-  let tileLoading = $state(false)
+  // mapBootstrap is inherited from the root layout.
+  let manifest = $derived(data.mapBootstrap?.manifest ?? null)
+
+  let duckdbReady = $state(false)
+  let tileFailed = $state(false)
+
+  let tileLoading = $derived(
+    !!manifest && !duckdbReady && !tileFailed,
+  )
+
   let tileError = $state<string | null>(null)
 
-  // ── MapLibre refs ──────────────────────────────────────────────────────────
+  // ── MapLibre state ────────────────────────────────────────────────────────
 
-  let mapContainer: HTMLDivElement
+  let mapContainer: HTMLDivElement | undefined = $state()
   let mapInstance: any = null
+  let mapInitializing = false
   let liveMarker: any = null
   let mlRef: any = null
 
-  // ── Helpers ────────────────────────────────────────────────────────────────
+  // ── Helpers ───────────────────────────────────────────────────────────────
 
   function fixLabel(fx: number | null): string {
     if (fx === 0) return "No fix"
@@ -84,121 +86,178 @@
     return "Unknown"
   }
 
-  function formatSpeed(s: number | null): string {
-    if (s == null) return "—"
-    return `${Math.round(s)} km/h`
+  function formatSpeed(speed: number | null): string {
+    if (speed == null) return "—"
+    return `${Math.round(speed)} km/h`
   }
 
   function timeAgo(iso: string | null): string {
     if (!iso) return "—"
+
     const diff = Date.now() - new Date(iso).getTime()
-    const s = Math.floor(diff / 1000)
-    if (s < 60) return `${s}s ago`
-    if (s < 3600) return `${Math.floor(s / 60)}m ago`
-    return `${Math.floor(s / 3600)}h ago`
+    const seconds = Math.floor(diff / 1000)
+
+    if (seconds < 0) return "Just now"
+    if (seconds < 60) return `${seconds}s ago`
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`
+
+    return `${Math.floor(seconds / 3600)}h ago`
   }
 
-  // ── Map init ───────────────────────────────────────────────────────────────
+  // ── Map initialization ────────────────────────────────────────────────────
 
   function initMap(): void {
-    if (!mapContainer || mapInstance || !browser) return
+    if (
+      !mapContainer ||
+      mapInstance ||
+      mapInitializing ||
+      !browser
+    ) {
+      return
+    }
 
-    import("maplibre-gl").then((mod) => {
-      mlRef = mod.default
+    mapInitializing = true
 
-      const sources: Record<string, unknown> = {}
-      const layers: unknown[] = []
+    import("maplibre-gl")
+      .then((mod) => {
+        if (!mapContainer || mapInstance) return
 
-      if (parquetUrl) {
-        sources.buildingTiles = {
-          type: "vector",
-          tiles: [`duckdb.${parquetUrl}?z={z}&x={x}&y={y}`],
-          minzoom: 0,
-          maxzoom: 14,
-        }
-        layers.push({
-          id: "building-layer",
-          type: "fill-extrusion",
-          source: "buildingTiles",
-          "source-layer": "default",
-          paint: {
-            "fill-extrusion-color": "#1a1a2e",
-            "fill-extrusion-height": ["coalesce", ["get", "height"], 10],
-            "fill-extrusion-base": 0,
-            "fill-extrusion-opacity": 0.8,
-          },
-        })
-      }
+        mlRef = mod.default
 
-      mapInstance = new mlRef.Map({
-        container: mapContainer,
-        style: {
-          version: 8,
-          glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
-          sources: {
-            ...sources,
-            protomaps: {
-              type: "vector",
-              tiles: [
-                `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=${data.protomapsKey ?? ""}`,
+        const sources: Record<string, unknown> = {}
+        const layers: unknown[] = []
+
+        // Static HiMap partitions are registered by MapCache.
+        if (manifest && duckdbReady) {
+          sources.buildingTiles = {
+            type: "vector",
+            tiles: ["duckdb://tiles?z={z}&x={x}&y={y}"],
+            minzoom: 0,
+            maxzoom: 14,
+          }
+
+          layers.push({
+            id: "building-layer",
+            type: "fill-extrusion",
+            source: "buildingTiles",
+            "source-layer": "default",
+            paint: {
+              "fill-extrusion-color": "#1a1a2e",
+              "fill-extrusion-height": [
+                "coalesce",
+                ["get", "height"],
+                10,
               ],
-              attribution: "© Protomaps © OpenStreetMap",
+              "fill-extrusion-base": 0,
+              "fill-extrusion-opacity": 0.8,
             },
-          },
-          layers: [
-            {
-              id: "background",
-              type: "background",
-              paint: { "background-color": "#0a0a0c" },
-            },
-            ...layers,
-          ],
-        },
-        center: [36.8219, -1.2921],
-        zoom: 14,
-        pitch: 45,
-        bearing: 0,
-      })
+          })
+        }
 
-      mapInstance
-        .getContainer()
-        .querySelector(".maplibregl-ctrl-attrib")
-        ?.classList.add("maplibregl-compact")
-    })
+        mapInstance = new mlRef.Map({
+          container: mapContainer,
+          style: {
+            version: 8,
+            glyphs:
+              "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
+            sources: {
+              ...sources,
+              protomaps: {
+                type: "vector",
+                tiles: [
+                  `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=${data.protomapsKey ?? ""}`,
+                ],
+                attribution: "© Protomaps © OpenStreetMap",
+              },
+            },
+            layers: [
+              {
+                id: "background",
+                type: "background",
+                paint: {
+                  "background-color": "#0a0a0c",
+                },
+              },
+              ...layers,
+            ],
+          },
+          center: [36.8219, -1.2921],
+          zoom: 14,
+          pitch: 45,
+          bearing: 0,
+        })
+
+        mapInstance.on("load", () => {
+          mapInstance
+            ?.getContainer()
+            .querySelector(".maplibregl-ctrl-attrib")
+            ?.classList.add("maplibregl-compact")
+
+          // Restore the selected vehicle's last known position.
+          if (selectedVehicleId) {
+            const position = livePositions[selectedVehicleId]
+            if (position) updateMarker(position)
+          }
+        })
+      })
+      .catch((err) => {
+        console.error("[org-tracking] MapLibre initialization failed:", err)
+        tileError = "Map initialization failed."
+      })
+      .finally(() => {
+        mapInitializing = false
+      })
   }
 
-  // ── DuckDB callbacks ───────────────────────────────────────────────────────
+  // ── DuckDB callbacks ──────────────────────────────────────────────────────
 
   function handleDuckDBReady(): void {
+    duckdbReady = true
+    tileFailed = false
+    tileError = null
+
     initMap()
   }
 
   function handleDuckDBError(err: Error): void {
     console.error("[org-tracking] DuckDB failed:", err)
-    tileError = "3D context unavailable"
+
+    duckdbReady = false
+    tileFailed = true
+    tileError = "3D context unavailable. Live GPS tracking remains active."
+
+    // Initialize the map without the static building layer.
     initMap()
   }
 
-  // ── Live marker ────────────────────────────────────────────────────────────
+  // ── Live vehicle marker ───────────────────────────────────────────────────
 
-  function updateMarker(pos: LivePosition): void {
+  function updateMarker(position: LivePosition): void {
     if (!mapInstance || !mlRef) return
 
     if (liveMarker) {
-      liveMarker.setLngLat([pos.lng, pos.lat])
+      liveMarker.setLngLat([position.lng, position.lat])
       return
     }
 
-    const el = document.createElement("div")
-    el.style.cssText = `
-      width:44px;height:44px;border-radius:50%;cursor:pointer;
-      background:rgba(0,0,0,0.8);border:3px solid #00b09b;
-      display:flex;align-items:center;justify-content:center;
+    const element = document.createElement("div")
+
+    element.style.cssText = `
+      width:44px;
+      height:44px;
+      border-radius:50%;
+      cursor:pointer;
+      background:rgba(0,0,0,0.8);
+      border:3px solid #00b09b;
+      display:flex;
+      align-items:center;
+      justify-content:center;
       transform:translate(-50%,-50%);
       box-shadow:0 0 20px #00b09b66,0 6px 20px rgba(0,0,0,0.5);
       backdrop-filter:blur(6px);
     `
-    el.innerHTML = `
+
+    element.innerHTML = `
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
         stroke="#00b09b" stroke-width="2.5">
         <rect x="1" y="3" width="15" height="13"/>
@@ -208,53 +267,40 @@
       </svg>
     `
 
-    liveMarker = new mlRef.Marker({ element: el, anchor: "center" })
-      .setLngLat([pos.lng, pos.lat])
+    liveMarker = new mlRef.Marker({
+      element,
+      anchor: "center",
+    })
+      .setLngLat([position.lng, position.lat])
       .addTo(mapInstance)
 
     mapInstance.flyTo({
-      center: [pos.lng, pos.lat],
+      center: [position.lng, position.lat],
       zoom: 15,
       pitch: 45,
       duration: 1200,
     })
   }
 
-  // ── Mount ──────────────────────────────────────────────────────────────────
+  // ── GPS subscription ──────────────────────────────────────────────────────
 
-  onMount(async () => {
-    // Fetch parquet tile based on user location
-    tileLoading = true
-    try {
-      const { lat, lng } = await getUserLocation()
-      const params = new URLSearchParams({
-        lat: String(lat),
-        lng: String(lng),
-        zoom: "14",
-        orgId: data.orgId,
-      })
-      const res = await fetch(`/api/map/tiles?${params}`)
-      if (res.ok) parquetUrl = URL.createObjectURL(await res.blob())
-    } catch {
-      try {
-        const res = await fetch(
-          `/api/map/tiles?lat=-1.2921&lng=36.8219&zoom=14&orgId=${data.orgId}`,
-        )
-        if (res.ok) parquetUrl = URL.createObjectURL(await res.blob())
-      } catch (err) {
-        console.warn("[org-tracking] Tile fetch failed:", err)
-        tileError = "3D context unavailable"
-        initMap()
-      }
-    } finally {
-      tileLoading = false
+  onMount(() => {
+    if (!manifest) {
+      tileFailed = true
+      tileError =
+        "Map partition data unavailable. Showing live GPS only."
+
+      initMap()
     }
 
-    // SSE stream — receive all org vehicles, render only selected
+    // Receive all organization vehicles.
+    // Only the selected vehicle's marker is rendered.
     initGpsClient(data.orgId, (update) => {
-      const pos: LivePosition = {
+      const position: LivePosition = {
         vehicleId: update.vehicleId,
-        plate: String((update as any).plate ?? update.vehicleId),
+        plate: String(
+          (update as any).plate ?? update.vehicleId,
+        ),
         lat: update.lat,
         lng: update.lng,
         speed: update.speed ?? null,
@@ -265,79 +311,100 @@
         timestamp: update.timestamp,
       }
 
-      livePositions = { ...livePositions, [pos.vehicleId]: pos }
+      livePositions = {
+        ...livePositions,
+        [position.vehicleId]: position,
+      }
 
-      if (pos.vehicleId === selectedVehicleId) {
-        updateMarker(pos)
+      if (position.vehicleId === selectedVehicleId) {
+        updateMarker(position)
       }
     })
 
     return () => {
       destroyGpsClient()
-      if (parquetUrl?.startsWith("blob:")) URL.revokeObjectURL(parquetUrl)
     }
   })
 
-  // ── Pan to vehicle when selection changes ──────────────────────────────────
+  // ── Vehicle selection changes ─────────────────────────────────────────────
 
   $effect(() => {
-    const vid = selectedVehicleId
-    if (!vid || !mapInstance) return
-    const pos = livePositions[vid]
-    if (pos) {
-      mapInstance.flyTo({
-        center: [pos.lng, pos.lat],
-        zoom: 15,
-        pitch: 45,
-        duration: 800,
-      })
+    const vehicleId = selectedVehicleId
+
+    if (!vehicleId || !mapInstance) return
+
+    const position = livePositions[vehicleId]
+
+    if (!position) {
       liveMarker?.remove()
       liveMarker = null
-      updateMarker(pos)
+      return
     }
+
+    mapInstance.flyTo({
+      center: [position.lng, position.lat],
+      zoom: 15,
+      pitch: 45,
+      duration: 800,
+    })
+
+    liveMarker?.remove()
+    liveMarker = null
+
+    updateMarker(position)
   })
 
-  // ── Cleanup ────────────────────────────────────────────────────────────────
+  // ── Cleanup ───────────────────────────────────────────────────────────────
 
   onDestroy(() => {
     liveMarker?.remove()
     mapInstance?.remove()
-    mapInstance = undefined
+
+    liveMarker = null
+    mapInstance = null
   })
 </script>
 
-<svelte:head><title>Tracking — {data.orgName}</title></svelte:head>
+<svelte:head>
+  <title>Tracking — {data.orgName}</title>
+</svelte:head>
 
 <div class="track-page">
-  <!-- Header -->
   <div class="track-hd">
     <div>
       <div class="track-eyebrow">
         <span class="live-dot {isLive ? 'active' : ''}"></span>
-        {isLive ? "Live tracking active" : "Waiting for GPS signal…"}
+        {isLive
+          ? "Live tracking active"
+          : "Waiting for GPS signal…"}
       </div>
-      <h1 class="track-title">Vehicle <em>Tracking</em></h1>
+
+      <h1 class="track-title">
+        Vehicle <em>Tracking</em>
+      </h1>
     </div>
 
-    <!-- Vehicle selector -->
     <div class="vehicle-selector">
-      {#each data.vehicles ?? [] as v}
+      {#each data.vehicles ?? [] as vehicle (vehicle.id)}
         <button
-          class="v-chip {selectedVehicleId === v.id ? 'active' : ''}"
-          onclick={() => (selectedVehicleId = v.id)}
+          class="v-chip {selectedVehicleId === vehicle.id ? 'active' : ''}"
+          onclick={() => (selectedVehicleId = vehicle.id)}
         >
-          <span class="v-dot {livePositions[v.id] ? 'live' : ''}"></span>
-          {v.registration ?? v.id}
+          <span
+            class="v-dot {livePositions[vehicle.id] ? 'live' : ''}"
+          ></span>
+          {vehicle.registration ?? vehicle.id}
         </button>
       {/each}
     </div>
   </div>
 
   <div class="track-body">
-    <!-- Live stats panel -->
     <div class="stats-panel">
       <div class="panel-label">
-        {selectedVehicle?.name ?? selectedVehicle?.registration ?? "—"}
+        {selectedVehicle?.name ??
+          selectedVehicle?.registration ??
+          "—"}
       </div>
 
       <div class="stat-grid">
@@ -347,14 +414,21 @@
           </div>
           <div class="stat-lbl">Speed</div>
         </div>
+
         <div class="stat">
-          <div class="stat-val">{activeLive?.satellites ?? "—"}</div>
+          <div class="stat-val">
+            {activeLive?.satellites ?? "—"}
+          </div>
           <div class="stat-lbl">Satellites</div>
         </div>
+
         <div class="stat">
-          <div class="stat-val">{fixLabel(activeLive?.fixStatus ?? null)}</div>
+          <div class="stat-val">
+            {fixLabel(activeLive?.fixStatus ?? null)}
+          </div>
           <div class="stat-lbl">GPS Fix</div>
         </div>
+
         <div class="stat">
           <div class="stat-val {activeLive?.rain ? 'blue' : ''}">
             {activeLive?.rain ? "Yes" : "No"}
@@ -387,11 +461,10 @@
       {/if}
     </div>
 
-    <!-- Map -->
     <div class="map-wrap">
-      {#if parquetUrl}
+      {#if manifest}
         <DuckDBTileProvider
-          {parquetUrl}
+          {manifest}
           onReady={handleDuckDBReady}
           onError={handleDuckDBError}
         />
@@ -413,7 +486,9 @@
             <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z" />
             <circle cx="12" cy="10" r="3" />
           </svg>
-          No live signal for {selectedVehicle?.registration ?? "this vehicle"}
+
+          No live signal for
+          {selectedVehicle?.registration ?? "this vehicle"}
         </div>
       {/if}
     </div>
@@ -423,6 +498,7 @@
 <style>
   .track-page {
     flex: 1;
+    min-height: 0;
     padding: 32px 40px;
     font-family: var(--font-body);
     display: flex;
@@ -430,7 +506,6 @@
     gap: 16px;
   }
 
-  /* ── Header ── */
   .track-hd {
     display: flex;
     align-items: flex-start;
@@ -438,6 +513,7 @@
     gap: 16px;
     flex-wrap: wrap;
   }
+
   .track-eyebrow {
     font-size: 0.6rem;
     font-weight: 800;
@@ -449,6 +525,7 @@
     gap: 7px;
     margin-bottom: 6px;
   }
+
   .live-dot {
     width: 7px;
     height: 7px;
@@ -456,10 +533,12 @@
     background: var(--text-3);
     flex-shrink: 0;
   }
+
   .live-dot.active {
     background: var(--teal, #00b09b);
     animation: dot-pulse 2s ease-out infinite;
   }
+
   @keyframes dot-pulse {
     0% {
       box-shadow: 0 0 0 0 rgba(0, 176, 155, 0.5);
@@ -471,6 +550,7 @@
       box-shadow: 0 0 0 0 rgba(0, 176, 155, 0);
     }
   }
+
   .track-title {
     font-family: var(--font-display);
     font-size: clamp(1.4rem, 2vw, 1.9rem);
@@ -479,18 +559,19 @@
     color: var(--text-1);
     line-height: 1.1;
   }
+
   .track-title em {
     font-style: normal;
     color: var(--teal, #00b09b);
   }
 
-  /* Vehicle selector */
   .vehicle-selector {
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
     align-items: center;
   }
+
   .v-chip {
     display: inline-flex;
     align-items: center;
@@ -507,15 +588,18 @@
     transition: all 0.15s;
     letter-spacing: 0.04em;
   }
+
   .v-chip:hover {
     background: rgba(255, 255, 255, 0.06);
     color: var(--text-1);
   }
+
   .v-chip.active {
     background: rgba(0, 176, 155, 0.1);
     border-color: rgba(0, 176, 155, 0.3);
     color: var(--teal, #00b09b);
   }
+
   .v-dot {
     width: 5px;
     height: 5px;
@@ -523,21 +607,20 @@
     background: var(--text-3);
     flex-shrink: 0;
   }
+
   .v-dot.live {
     background: var(--teal, #00b09b);
     box-shadow: 0 0 4px #00b09b;
   }
 
-  /* ── Body layout ── */
   .track-body {
     flex: 1;
+    min-height: 0;
     display: grid;
     grid-template-columns: 280px 1fr;
     gap: 14px;
-    min-height: 0;
   }
 
-  /* ── Stats panel ── */
   .stats-panel {
     background: rgba(255, 255, 255, 0.02);
     border: 1px solid var(--rim, rgba(255, 255, 255, 0.07));
@@ -547,6 +630,7 @@
     flex-direction: column;
     gap: 16px;
   }
+
   .panel-label {
     font-family: var(--font-display);
     font-size: 1rem;
@@ -554,17 +638,20 @@
     letter-spacing: -0.03em;
     color: var(--text-1);
   }
+
   .stat-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
   }
+
   .stat {
     background: rgba(255, 255, 255, 0.025);
     border: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 12px;
     padding: 10px 12px;
   }
+
   .stat-val {
     font-family: var(--font-display);
     font-size: 1.1rem;
@@ -574,12 +661,15 @@
     line-height: 1;
     margin-bottom: 3px;
   }
+
   .stat-val.teal {
     color: var(--teal, #00b09b);
   }
+
   .stat-val.blue {
     color: #3b82f6;
   }
+
   .stat-lbl {
     font-size: 0.56rem;
     font-weight: 700;
@@ -587,10 +677,12 @@
     text-transform: uppercase;
     color: var(--text-3);
   }
+
   .last-seen {
     font-size: 0.68rem;
     color: var(--text-3);
   }
+
   .coords {
     font-family: "Courier New", monospace;
     font-size: 0.68rem;
@@ -598,9 +690,11 @@
     display: flex;
     gap: 2px;
   }
+
   .coords-sep {
     opacity: 0.4;
   }
+
   .tile-warn {
     font-size: 0.65rem;
     color: #f87171;
@@ -609,6 +703,7 @@
     border-radius: 8px;
     padding: 6px 10px;
   }
+
   .tile-loading {
     display: flex;
     align-items: center;
@@ -616,6 +711,7 @@
     font-size: 0.65rem;
     color: var(--text-3);
   }
+
   .tile-spinner {
     width: 9px;
     height: 9px;
@@ -625,27 +721,30 @@
     animation: spin 0.7s linear infinite;
     flex-shrink: 0;
   }
+
   @keyframes spin {
     to {
       transform: rotate(360deg);
     }
   }
 
-  /* ── Map ── */
   .map-wrap {
     position: relative;
+    min-height: 360px;
     border-radius: 18px;
     overflow: hidden;
     background: var(--ink-2, #0f0f16);
     border: 1px solid var(--rim, rgba(255, 255, 255, 0.07));
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
   }
+
   .map-el {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
   }
+
   .no-signal {
     position: absolute;
     top: 50%;
@@ -656,17 +755,18 @@
     align-items: center;
     gap: 8px;
     font-size: 0.78rem;
-    color: rgba(255, 255, 255, 0.22);
+    color: rgba(255, 255, 255, 0.35);
     pointer-events: none;
+    white-space: nowrap;
   }
 
-  /* ── MapLibre overrides ── */
   :global(.maplibregl-ctrl-group) {
     background: rgba(15, 15, 22, 0.92) !important;
     border: 1px solid rgba(255, 255, 255, 0.08) !important;
     border-radius: 10px !important;
     backdrop-filter: blur(8px) !important;
   }
+
   :global(.maplibregl-ctrl-group button) {
     background: transparent !important;
     border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
@@ -675,13 +775,16 @@
       background 0.15s,
       color 0.15s !important;
   }
+
   :global(.maplibregl-ctrl-group button:last-child) {
     border-bottom: none !important;
   }
+
   :global(.maplibregl-ctrl-group button:hover) {
     background: rgba(0, 176, 155, 0.12) !important;
     color: #00b09b !important;
   }
+
   :global(.maplibregl-ctrl-attrib) {
     background: rgba(0, 0, 0, 0.55) !important;
     color: rgba(255, 255, 255, 0.3) !important;
@@ -693,15 +796,19 @@
     .track-page {
       padding: 20px 16px;
     }
+
     .track-body {
       grid-template-columns: 1fr;
     }
+
     .stats-panel {
       order: 2;
     }
+
     .map-wrap {
       order: 1;
       min-height: 360px;
     }
   }
 </style>
+

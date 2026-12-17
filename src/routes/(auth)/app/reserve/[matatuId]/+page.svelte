@@ -1,11 +1,21 @@
 <script lang="ts">
-  import { goto } from "$app/navigation"
-  import { onMount, tick } from "svelte"
+  import { onDestroy, onMount, tick } from "svelte"
   import gsap from "gsap"
   import type { PageData } from "./$types"
   import "$lib/features/fleet/services/three/gltfLoader"
   import SeatViewer from "$lib/components/SeatViewer.svelte"
   import posthog from "posthog-js"
+
+  type ReservationUiState =
+    | "idle"
+    | "prompt_sent"
+    | "confirmed"
+    | "expired_pending_payment"
+    | "reconciliation_required"
+    | "unknown_initiation"
+    | "error"
+
+  const HOLD_DURATION_MS = 60_000
 
   let { data }: { data: PageData } = $props()
 
@@ -14,15 +24,145 @@
   let modelKey = $derived(data.modelKey ?? matatu.capacity)
 
   let selectedSeats = $state<number[]>([])
+  let heldSeats = $state<number[]>([])
+  let confirmedSeats = $state<number[]>([])
   let showModal = $state(false)
   let processing = $state(false)
   let message = $state("")
 
+  let uiState = $state<ReservationUiState>("idle")
+  let bookingId = $state<string | null>(null)
+  let paymentId = $state<string | null>(null)
+  let checkoutId = $state<string | null>(null)
+  let holdExpiresAt = $state<number | null>(null)
+  let nowMs = $state(Date.now())
+
   let total = $derived(selectedSeats.length * matatu.pricePerSeat)
-  let reservedSeats: number[] = []
+  let remainingSeconds = $derived(
+    holdExpiresAt ? Math.max(0, Math.ceil((holdExpiresAt - nowMs) / 1000)) : 0,
+  )
+
+  // Seats currently locked/reserved in the 3D viewer (held or confirmed)
+  let viewerReservedSeats = $derived(
+    Array.from(new Set([...confirmedSeats, ...heldSeats])),
+  )
+
+  let clockTimer: ReturnType<typeof setInterval> | null = null
+  let autoExpireTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearHoldTimers() {
+    if (clockTimer) {
+      clearInterval(clockTimer)
+      clockTimer = null
+    }
+    if (autoExpireTimer) {
+      clearTimeout(autoExpireTimer)
+      autoExpireTimer = null
+    }
+  }
+
+  function startHoldCountdown(expiresAtMs: number) {
+    clearHoldTimers()
+    holdExpiresAt = expiresAtMs
+    nowMs = Date.now()
+
+    clockTimer = setInterval(() => {
+      nowMs = Date.now()
+    }, 250)
+
+    const delay = Math.max(0, expiresAtMs - Date.now())
+    autoExpireTimer = setTimeout(() => {
+      handleLocalHoldElapsed()
+    }, delay)
+  }
+
+  // UI transition when the 60s hold window elapses while awaiting payment callback.
+  // Authoritative expiry & seat release come from the worker/backend; this reflects the hold window.
+  function handleLocalHoldElapsed() {
+    clearHoldTimers()
+    if (uiState === "prompt_sent") {
+      heldSeats = []
+      uiState = "expired_pending_payment"
+      message =
+        "Hold window elapsed — seats released; payment may still be pending on your phone."
+    }
+  }
+
+  function applyScenario(
+    scenario:
+      | "1_unexpired_hold"
+      | "2_expired_hold"
+      | "3_idempotent_worker"
+      | "4_callback_before_expiry"
+      | "5_callback_after_expiry"
+      | "6_race_late_acceptance",
+  ) {
+    const sampleSeats = selectedSeats.length > 0 ? [...selectedSeats] : [2, 3]
+    selectedSeats = sampleSeats
+    bookingId = bookingId ?? "bk_9f82c1d0-4b11-4a99-9012-77a11b2c3d4e"
+    paymentId = paymentId ?? "pay_31a0e9b4-8c22-4f55-8123-99d44e5f6a7b"
+
+    if (scenario === "1_unexpired_hold") {
+      confirmedSeats = []
+      heldSeats = sampleSeats
+      uiState = "prompt_sent"
+      checkoutId = "ws_CO_16122026220400001"
+      startHoldCountdown(Date.now() + 45_000)
+      message =
+        "M-Pesa prompt sent. Hold active — complete payment on your phone."
+    } else if (scenario === "2_expired_hold") {
+      clearHoldTimers()
+      holdExpiresAt = null
+      confirmedSeats = []
+      heldSeats = []
+      uiState = "expired_pending_payment"
+      message =
+        "Seat hold expired and seats were released. Payment remains pending."
+    } else if (scenario === "3_idempotent_worker") {
+      // Second worker run must not mutate an already-expired hold or double-release/re-flag
+      clearHoldTimers()
+      holdExpiresAt = null
+      confirmedSeats = []
+      heldSeats = []
+      uiState = "expired_pending_payment"
+      message =
+        "Hold already expired — seat hold remains released and payment pending."
+    } else if (scenario === "4_callback_before_expiry") {
+      clearHoldTimers()
+      holdExpiresAt = null
+      heldSeats = []
+      confirmedSeats = sampleSeats
+      uiState = "confirmed"
+      checkoutId = "ws_CO_16122026220400004"
+      message = "Payment confirmed before hold expiry. Your seats are locked in."
+    } else if (scenario === "5_callback_after_expiry") {
+      clearHoldTimers()
+      holdExpiresAt = null
+      heldSeats = []
+      confirmedSeats = []
+      uiState = "reconciliation_required"
+      checkoutId = "ws_CO_16122026220400005"
+      message =
+        "Payment completed after hold expired. Booking stays expired; reconciliation required."
+    } else if (scenario === "6_race_late_acceptance") {
+      clearHoldTimers()
+      holdExpiresAt = null
+      heldSeats = []
+      confirmedSeats = []
+      uiState = "reconciliation_required"
+      checkoutId = "ws_CO_16122026220400006_LATE"
+      message =
+        "Expiry won the race against late acceptance. Checkout ID preserved for reconciliation."
+    }
+  }
 
   // ── Seat actions ──────────────────────────────────────────────────────────
   function toggleSeat(n: number) {
+    if (uiState === "prompt_sent" || uiState === "confirmed") return
+    if (uiState === "expired_pending_payment" || uiState === "reconciliation_required") {
+      uiState = "idle"
+      message = ""
+    }
     selectedSeats = selectedSeats.includes(n)
       ? selectedSeats.filter((s) => s !== n)
       : [...selectedSeats, n]
@@ -30,6 +170,7 @@
 
   async function openModal() {
     if (selectedSeats.length === 0) {
+      uiState = "error"
       message = "Please select at least one seat."
       shakeBar()
       return
@@ -82,31 +223,74 @@
   }
 
   // ── M-Pesa payment ────────────────────────────────────────────────────────
+
   async function payWithMpesa() {
     processing = true
+    const attemptedSeats = [...selectedSeats]
+
     try {
-      const res = await fetch("/reserve/pay", {
+      const res = await fetch("/app/reserve/pay", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           matatuId: matatu.id,
-          capacity: matatu.capacity,
-          seats: selectedSeats,
-          amount: total,
+          seats: attemptedSeats,
         }),
       })
-      const j = await res.json()
 
-      if (res.ok) {
-        message = "Payment started. You will receive an M-Pesa prompt shortly."
-        selectedSeats = []
+      const result = await res.json()
+      bookingId = typeof result.bookingId === "string" ? result.bookingId : bookingId
+      paymentId = typeof result.paymentId === "string" ? result.paymentId : paymentId
+      checkoutId =
+        typeof result.checkoutId === "string"
+          ? result.checkoutId
+          : typeof result.checkout_request_id === "string"
+            ? result.checkout_request_id
+            : checkoutId
+
+      if (result.status === "accepted") {
+        heldSeats = attemptedSeats
+        confirmedSeats = []
+        uiState = "prompt_sent"
+        startHoldCountdown(Date.now() + HOLD_DURATION_MS)
+        message =
+          result.message ||
+          "M-Pesa prompt sent. Complete the payment on your phone. Waiting for confirmation."
         showModal = false
-        goto(`/app/track/${matatu.id}`)
+      } else if (
+        result.status === "accepted_but_expired" ||
+        result.status === "accepted_pending_reconciliation"
+      ) {
+        clearHoldTimers()
+        holdExpiresAt = null
+        heldSeats = []
+        uiState = "reconciliation_required"
+        message =
+          result.message ||
+          "Safaricom received the request, but the reservation needs reconciliation. Do not pay again yet."
+        showModal = false
+      } else if (result.status === "unknown") {
+        heldSeats = attemptedSeats
+        uiState = "unknown_initiation"
+        message =
+          result.message ||
+          "We could not confirm whether the payment request reached Safaricom. Do not retry yet."
+        showModal = false
       } else {
-        message = j.error || "Payment failed. Please try again."
+        clearHoldTimers()
+        holdExpiresAt = null
+        heldSeats = []
+        uiState = "error"
+        message =
+          result.message ||
+          result.error ||
+          "Payment initiation failed. Please try again."
       }
     } catch {
-      message = "Network error while initiating payment."
+      uiState = "unknown_initiation"
+      message =
+        "Network error. Check your payment status before attempting another payment."
+      showModal = false
     } finally {
       processing = false
     }
@@ -150,6 +334,10 @@
         { opacity: 1, y: 0, duration: 0.45 },
         "-=0.3",
       )
+  })
+
+  onDestroy(() => {
+    clearHoldTimers()
   })
 </script>
 
@@ -212,7 +400,45 @@
       {#if matatu.occupancy > 0}
         <span class="meta-chip occupancy">{matatu.occupancy} occupied</span>
       {/if}
+      {#if uiState === "prompt_sent" && remainingSeconds > 0}
+        <span class="meta-chip hold-chip">Hold: {remainingSeconds}s</span>
+      {/if}
     </div>
+
+    {#if import.meta.env.DEV}
+      <div class="dev-bar">
+        <span class="dev-label">DEV UI State Preview</span>
+        <div class="dev-buttons">
+          <button type="button" onclick={() => applyScenario("1_unexpired_hold")}>
+            1. Hold Active
+          </button>
+          <button type="button" onclick={() => applyScenario("2_expired_hold")}>
+            2. Expired Hold
+          </button>
+          <button type="button" onclick={() => applyScenario("3_idempotent_worker")}>
+            3. Worker x2
+          </button>
+          <button
+            type="button"
+            onclick={() => applyScenario("4_callback_before_expiry")}
+          >
+            4. Paid Pre-Expiry
+          </button>
+          <button
+            type="button"
+            onclick={() => applyScenario("5_callback_after_expiry")}
+          >
+            5. Paid Post-Expiry
+          </button>
+          <button
+            type="button"
+            onclick={() => applyScenario("6_race_late_acceptance")}
+          >
+            6. Race / Late ID
+          </button>
+        </div>
+      </div>
+    {/if}
 
     <!-- 3D Seat viewer -->
     <div class="seat-panel">
@@ -225,7 +451,11 @@
           class="selected-badge"
           class:badge-empty={selectedSeats.length === 0}
         >
-          {#if selectedSeats.length > 0}
+          {#if confirmedSeats.length > 0}
+            {confirmedSeats.length} confirmed
+          {:else if heldSeats.length > 0}
+            {heldSeats.length} held ({remainingSeconds}s)
+          {:else if selectedSeats.length > 0}
             <svg
               width="10"
               height="10"
@@ -258,7 +488,7 @@
           {toggleSeat}
           capacity={matatu.capacity}
           {modelKey}
-          {reservedSeats}
+          reservedSeats={viewerReservedSeats}
           matatuId={data.matatu.id}
         />
       </div>
@@ -292,7 +522,10 @@
         <button
           class="pay-btn"
           onclick={openModal}
-          disabled={selectedSeats.length === 0}
+          disabled={selectedSeats.length === 0 ||
+            processing ||
+            uiState === "prompt_sent" ||
+            uiState === "confirmed"}
         >
           <svg
             width="14"
@@ -305,7 +538,11 @@
             <rect x="2" y="5" width="20" height="14" rx="2" />
             <line x1="2" y1="10" x2="22" y2="10" />
           </svg>
-          Reserve & Pay
+          {uiState === "confirmed"
+            ? "Seats Confirmed"
+            : uiState === "prompt_sent"
+              ? "Awaiting PIN…"
+              : "Reserve & Pay"}
         </button>
       </div>
     </div>
@@ -313,9 +550,21 @@
     {#if message && !showModal}
       <div
         class="page-message"
-        class:page-message-success={message.includes("started")}
+        class:page-message-success={uiState === "confirmed" ||
+          uiState === "prompt_sent"}
+        class:page-message-warn={uiState === "expired_pending_payment" ||
+          uiState === "reconciliation_required" ||
+          uiState === "unknown_initiation"}
       >
-        {message}
+        <div class="msg-main">{message}</div>
+        {#if bookingId || paymentId || checkoutId}
+          <div class="msg-meta">
+            State: <code>{uiState}</code>
+            {#if bookingId}· Booking: <code>{bookingId}</code>{/if}
+            {#if paymentId}· Payment: <code>{paymentId}</code>{/if}
+            {#if checkoutId}· Checkout: <code>{checkoutId}</code>{/if}
+          </div>
+        {/if}
       </div>
     {/if}
   </div>
@@ -330,6 +579,7 @@
       onclick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
+      tabindex="-1"
     >
       <div class="modal-accent-line"></div>
       <div class="modal-body">
@@ -358,6 +608,10 @@
             <span>Service fee</span>
             <span class="val free">Free</span>
           </div>
+          <div class="breakdown-row">
+            <span>Seat hold window</span>
+            <span class="val">60 seconds</span>
+          </div>
         </div>
 
         <div class="breakdown-total">
@@ -374,9 +628,9 @@
       </div>
 
       <div class="modal-actions">
-        <button class="btn-cancel" onclick={closeModal} disabled={processing}
-          >Cancel</button
-        >
+        <button class="btn-cancel" onclick={closeModal} disabled={processing}>
+          Cancel
+        </button>
         <button class="btn-mpesa" onclick={payWithMpesa} disabled={processing}>
           {#if processing}
             <span class="spin"></span> Processing…
@@ -393,7 +647,7 @@
   /* ── Page ── */
   .page {
     min-height: 100%;
-    background: var(--ink); /* ← was missing; caused the olive bg */
+    background: var(--ink);
     font-family: var(--font-body);
     position: relative;
     overflow: hidden;
@@ -510,7 +764,7 @@
     flex-wrap: wrap;
     gap: 6px;
     align-items: center;
-    margin-bottom: 24px;
+    margin-bottom: 20px;
     opacity: 0;
   }
   .meta-chip {
@@ -540,6 +794,11 @@
     color: #f87171;
     background: rgba(248, 113, 113, 0.06);
   }
+  .meta-chip.hold-chip {
+    border-color: rgba(14, 165, 233, 0.3);
+    color: #38bdf8;
+    background: rgba(14, 165, 233, 0.08);
+  }
 
   .status-dot {
     width: 5px;
@@ -547,6 +806,44 @@
     border-radius: 50%;
     background: var(--orange);
     animation: pulse-o 2s ease-in-out infinite;
+  }
+
+  /* ── Dev state preview bar ── */
+  .dev-bar {
+    margin-bottom: 16px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px dashed rgba(255, 255, 255, 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .dev-label {
+    font-size: 0.6rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+  .dev-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .dev-buttons button {
+    padding: 4px 9px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-2);
+    cursor: pointer;
+  }
+  .dev-buttons button:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: var(--text-1);
   }
 
   /* ── Seat panel ── */
@@ -732,7 +1029,7 @@
   /* ── Page message ── */
   .page-message {
     margin-top: 12px;
-    padding: 10px 16px;
+    padding: 12px 16px;
     background: rgba(248, 113, 113, 0.08);
     border: 1px solid rgba(248, 113, 113, 0.2);
     border-radius: 12px;
@@ -743,6 +1040,26 @@
     background: rgba(0, 176, 155, 0.08);
     border-color: rgba(0, 176, 155, 0.2);
     color: var(--teal);
+  }
+  .page-message-warn {
+    background: rgba(245, 158, 11, 0.09);
+    border-color: rgba(245, 158, 11, 0.28);
+    color: #fbbf24;
+  }
+  .msg-main {
+    font-weight: 600;
+  }
+  .msg-meta {
+    margin-top: 6px;
+    font-size: 0.68rem;
+    opacity: 0.85;
+    word-break: break-all;
+  }
+  .msg-meta code {
+    font-family: monospace;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.25);
   }
 
   /* ── Modal ── */

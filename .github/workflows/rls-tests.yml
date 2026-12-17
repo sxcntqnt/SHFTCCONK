@@ -209,6 +209,27 @@ jobs:
             --verbose \
             "$TEST_FILE"
 
+      # ─── Run booking payment settlement tests ─────
+      - name: Run booking payment settlement tests
+        run: |
+          echo "═══════════════════════════════════════════"
+          echo "  Running payment settlement pgTAP tests"
+          echo "═══════════════════════════════════════════"
+
+          TEST_FILE="neon/ci/08_test_booking_payment_settlement.sql"
+
+          if [ ! -f "$TEST_FILE" ]; then
+            echo "❌ Missing test file: $TEST_FILE"
+            exit 1
+          fi
+
+          pg_prove \
+            -h "$PGHOST" \
+            -U "$PGUSER" \
+            -d "$PGDATABASE" \
+            --verbose \
+            "$TEST_FILE"
+
       # ─── Diagnostics on failure ─────
       - name: Dump diagnostics on failure
         if: failure()
