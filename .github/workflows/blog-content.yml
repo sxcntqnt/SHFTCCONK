@@ -29,6 +29,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec svelte-kit sync
       - name: Validate blog content
         run: pnpm blog:validate
       - name: Content-only pull requests may only change src/lib/content/

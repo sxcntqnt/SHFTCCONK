@@ -6,153 +6,87 @@ topic: "fleet-intelligence"
 status: "published"
 publishedAt: "2026-03-29T00:00:00Z"
 seoTitle: "Matatu Analytics Dashboard, Explained"
-description: "Operators generate massive amounts of vehicle data every day. Our analytics dashboard turns that raw telemetry into actionable insights — from congestion patterns to fleet performance and revenue opportunities."
+description: "The Matatu Pulse Analytics Dashboard turns GPS data from tracked vehicles into congestion trends, route scores and fleet performance figures for SACCO operators."
 category: "Product"
 author: "Matatu Pulse Team"
 ---
 
 <p>
-  For commuters, the platform is about visibility: where is the matatu, and when
-  will it arrive?
+  Commuters use Matatu Pulse to see where a matatu is and when it will arrive.
+  SACCO managers, fleet supervisors and route coordinators need to know how the
+  whole network is doing. The Analytics Dashboard answers that question.
+</p>
+
+<h2>Why operators need it</h2>
+
+<p>
+  Operators know their vehicles, routes and drivers from years on the same
+  corridors. That knowledge is hard to add up or compare across weeks. Our GPS
+  data from partner SACCOs shows long idle time at terminuses, empty return legs
+  where passengers are waiting, and on-time variance that follows the hour and
+  day of the week.
 </p>
 
 <p>
-  For operators — SACCO managers, fleet supervisors, route coordinators — the
-  question is structurally different. It's not "where is vehicle X right now?"
-  It's "what is the entire network actually doing, and is it doing it well?"
+  The dashboard collects the GPS stream from every tracked vehicle and turns it
+  into metrics and trends.
 </p>
 
-<p>The Analytics Dashboard is where that answer lives.</p>
+<h2>What the dashboard shows</h2>
 
-<h2>The Gap Between Data and Decision</h2>
+<p>Four headline figures give a fleet manager a status reading:</p>
+
+<ul>
+  <li>Active vehicle count is the number of tracked vehicles now in motion.</li>
+  <li>On-time rate compares the network with its own history for this time of day.</li>
+  <li>Congestion index is the weighted average of the Bayesian posterior congestion scores for the hex zones your routes cross.</li>
+  <li>Route IQ is one score for how close your active routes are to their best operating conditions.</li>
+</ul>
 
 <p>
-  Matatu operators in Nairobi are not short of information in the raw sense.
-  They know their vehicles, their routes, their drivers. They have a feel for
-  when things are working and when they aren't, built from years of managing the
-  same corridors. The problem is that this knowledge is almost entirely local
-  and qualitative. It doesn't aggregate. It doesn't compare across time. It
-  doesn't surface patterns that only become visible when you look at the full
-  operational picture across days or weeks.
+  Below these is a congestion trend line. It uses the same Beta-Binomial model as
+  the public Heatmap, plotted over time instead of over a map. You can see
+  whether congestion is building, peaking or clearing, and judge what the next
+  hour may look like.
 </p>
 
-<p>
-  Our GPS telemetry data across partner SACCOs consistently shows the same gap:
-  idle time at terminuses running at roughly twice what operators estimate,
-  empty return legs on routes where demand exists but hasn't been matched to
-  supply, and on-time variance patterns that are entirely predictable once you
-  look at them by hour and day of week — but which feel random from the ground.
-</p>
+<h2>Route scores for SACCO managers</h2>
 
 <p>
-  The Analytics Dashboard bridges that gap. It takes the raw GPS stream from
-  every tracked vehicle and aggregates it into the metrics, trends, and patterns
-  that make operational decisions rational rather than intuitive.
-</p>
-
-<h2>What the Dashboard Surfaces</h2>
-
-<p>
-  The headline metrics — active vehicle count, average congestion index, on-time
-  performance rate, and Route IQ score — are designed to give a fleet manager an
-  accurate status read in under ten seconds. Active vehicle count tells you how
-  much of your tracked fleet is currently in motion. On-time rate tells you how
-  the network is performing against its own historical baseline for the current
-  time of day. Congestion index gives you the current weighted average of the
-  Bayesian posterior congestion scores across the hex zones your routes operate
-  through. Route IQ is the composite intelligence score across your active
-  routes — a single number that reflects how well the current operational state
-  of the network matches optimal conditions.
+  Each tracked route has its own Route IQ score, updated every trip cycle. A
+  score below 0.70 for three or more cycles in a row is a warning. The route may
+  have too few vehicles for current demand, a bottleneck that slows journeys or
+  repeated deviations at staging points.
 </p>
 
 <p>
-  Underneath those headline numbers is a congestion trend line — the same
-  Beta-Binomial model that powers the public Heatmap, but viewed as a time
-  series rather than a spatial map. You can see whether congestion is building,
-  peaking, or dissipating, and position that pattern against the current time of
-  day to anticipate what the next hour looks like.
+  A SACCO running route 100 to Kiambu Road, route 106 to Banana and route 107 to
+  Ruaka can see all three side by side, each against its own baseline. The
+  manager can then decide where to add vehicles, what to investigate and when to
+  dispatch.
 </p>
 
-<blockquote>
-  The dashboard turns movement into measurable performance — and measurable
-  performance is the precondition for any meaningful operational improvement.
-</blockquote>
-
-<h2>Route-Level Intelligence for SACCO Managers</h2>
+<h2>Empty return legs and idle time</h2>
 
 <p>
-  At the route level, the dashboard disaggregates the network picture into
-  individual corridor performance. Each Kenya matatu route number in the tracked
-  fleet gets its own Route IQ score, updated every trip cycle. A route scoring
-  consistently below 0.70 across three or more consecutive cycles is flagging
-  something: insufficient vehicles deployed for current demand, a bottleneck
-  that's degrading journey times, or a pattern of deviation that suggests
-  operational issues at staging points.
+  Load pattern overlays map passenger demand against vehicle positions through
+  the day. They can show a vehicle returning nearly empty while passengers
+  gather at stages on that same corridor. The fix to try is a change in staging
+  or dispatch timing.
 </p>
 
 <p>
-  For SACCO managers who oversee multiple routes — say, a SACCO operating matatu
-  route 100 to Kiambu Road alongside matatu route 106 to Banana and matatu route
-  107 to Ruaka — the dashboard gives them a simultaneous view of how all three
-  corridors are performing against each other and against their own baselines.
-  Decisions about where to deploy additional vehicles, where to investigate an
-  underperformance, or where to adjust dispatch timing become data-grounded
-  rather than instinct-driven.
+  The dashboard also separates two kinds of stop. In one, a vehicle is boarding
+  passengers. In the other, it is waiting to reach the number it needs before
+  leaving. The dashboard flags this waiting time by stage and hour. Operators can
+  lower the departure threshold, reassign the vehicle or agree with other
+  operators on the corridor to stagger departures.
 </p>
 
-<h2>Finding the Inefficiencies That Don't Announce Themselves</h2>
+<h2>Built for the current operating day</h2>
 
 <p>
-  The most valuable function of the analytics layer isn't confirming what
-  operators already know. It's surfacing what they can't see from the ground.
-</p>
-
-<p>
-  Empty return mileage is the clearest example. The dashboard's load pattern
-  overlays — which map demand density against vehicle positions across the
-  operating day — routinely reveal that vehicles are running inbound-heavy
-  routes with near-zero passenger load on the return leg, while demand is
-  concentrating at staging points along that same return corridor. That's not a
-  route problem. That's a staging and dispatch timing problem. And it only
-  becomes visible when you can compare demand-side and supply-side data in the
-  same view simultaneously.
-</p>
-
-<p>
-  Idle time detection works similarly. The telemetry dataset distinguishes
-  between a vehicle that is stationary because it's loading passengers at a
-  stage and one that is stationary because it's waiting for the load threshold
-  to be met. The second category — productive idle time that converts to empty
-  mileage at departure — is the addressable inefficiency. The dashboard flags it
-  by stage location and operating hour so operators can act on it directly:
-  adjust the departure threshold, reassign the vehicle, or coordinate with other
-  operators on the same corridor to stagger departures and distribute load.
-</p>
-
-<h2>Designed for Real Operations, Not Theoretical Planning</h2>
-
-<p>
-  The Analytics Dashboard is built for people who are managing a fleet today,
-  not modelling what it might look like in an ideal future. The metrics it
-  surfaces are actionable on the current operating day, not only useful in
-  retrospective quarterly review.
-</p>
-
-<p>
-  That design principle shapes everything from the time-resolution of the data —
-  trip cycles, not daily aggregates — to the visual priority of real-time status
-  over historical trend. A SACCO manager who opens the dashboard at 6:30am on a
-  Monday morning should immediately know whether the network is starting the
-  week in a good operational state, which routes are under pressure, and where
-  to direct attention first. The dashboard is built to answer exactly those
-  questions without requiring the user to navigate through layers of reporting
-  to find the relevant signal.
-</p>
-
-<p>
-  Because when the network runs better — when idle time drops, when return legs
-  fill, when on-time rates climb — every rider on every route feels the
-  difference. The dashboard sits at the operator end of that chain. The commuter
-  at the stage benefits from decisions it makes possible, whether or not they
-  ever see the interface itself.
+  The dashboard reports by trip cycle rather than by day, and puts live status
+  ahead of history. A SACCO manager who opens it at 6:30am on a Monday can see
+  which routes are under pressure and where to look first.
 </p>

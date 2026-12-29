@@ -18,7 +18,7 @@
     "date": "2026-04-01",
     "title": "Stop Waiting at the Stage: How Arrival Alerts Change the Matatu Experience",
     "seoTitle": "Matatu Arrival Alerts: Stop Waiting Blindly",
-    "description": "Arrival Alerts notify you when your matatu is actually approaching — not based on schedules, but on live movement, congestion, and predictive ETA modelling. Here’s how it works and why it matters.",
+    "description": "Arrival Alerts notify you when a tracked matatu is close to your stage, using its live position, current congestion and past journey times.",
     "category": "Product",
     "author": "Matatu Pulse Team",
     "bodyBytes": 5616
@@ -42,7 +42,7 @@
     "date": "2026-03-29",
     "title": "From GPS Pings to Decisions: Inside the Matatu Pulse Analytics Dashboard",
     "seoTitle": "Matatu Analytics Dashboard, Explained",
-    "description": "Operators generate massive amounts of vehicle data every day. Our analytics dashboard turns that raw telemetry into actionable insights — from congestion patterns to fleet performance and revenue opportunities.",
+    "description": "The Matatu Pulse Analytics Dashboard turns GPS data from tracked vehicles into congestion trends, route scores and fleet performance figures for SACCO operators.",
     "category": "Product",
     "author": "Matatu Pulse Team",
     "bodyBytes": 6816
@@ -102,7 +102,7 @@
     "date": "2025-07-10",
     "title": "Why Matatu Saccos Lose Revenue on Empty Return Trips (And How to Fix It)",
     "seoTitle": "Why Saccos Lose Money on Empty Return Trips",
-    "description": "Empty mileage is the silent profit killer in Nairobi's matatu ecosystem. Using route telemetry from our partner saccos, we quantify the problem and outline the demand-matching strategies that are already working.",
+    "description": "We used GPS telemetry from partner saccos to measure empty return trips, peak congestion and terminus idle time in Nairobi's matatu network.",
     "category": "Operations",
     "author": "Matatu Pulse Team",
     "bodyBytes": 4630
